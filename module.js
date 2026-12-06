@@ -85,6 +85,28 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
 
     const defaultWords = JSON.parse(fs.readFileSync(`${appDir}/moderated-words.json`));
 
+    /* Слова приходят из words-manager (words-manager/DOMAIN.md, «API для игр»):
+       комната держит запас в руке и докладывает его пачкой, сыгранные — по id
+       в exclude. Не настроен или не отвечает — играем вшитый словарь,
+       замороженный в день миграции: так Alias и поднимается без words-manager */
+    const
+        /* старый движок без клиента — просто вшитый словарь */
+        wordsApi = wsServer.wordsApi || {enabled: false},
+        fallbackWords = JSON.parse(fs.readFileSync(`${__dirname}/fallback-words.json`)),
+        /* Перед раундом в руке не меньше 20 — за раунд почти никогда не уходит
+           больше; догружаем пачкой, когда остаётся половина */
+        HAND_MIN = 20,
+        HAND_BATCH = 40,
+        /* Не ответил — следующая попытка не раньше чем через полминуты, чтобы
+           не стучаться на каждом слове */
+        API_RETRY_DELAY = 30 * 1000,
+        /* Уровень комнаты → словарь и доли категорий по sortOrder:
+           Easy · Normal · Hard · Insane у ALIAS, единственная у NOMETA */
+        wordSource = (level) => level === 5
+            ? {dictionary: "NOMETA", ratio: [1]}
+            : {dictionary: "ALIAS", ratio: [1, 2, 3, 4].map((it) => it === level ? 1 : 0)};
+    let wordsApiRetryAt = 0;
+
     updateExistingPacks();
 
     fs.readFile(`${appDir}/reported-words.txt`, {encoding: "utf-8"}, (err, data) => {
@@ -327,7 +349,14 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
             this.room = room;
             this.state = {
                 activeWord: null,
+                activeWordId: null,
+                /* Слово пака: список целиком в памяти комнаты */
                 roomWordsList: null,
+                /* Слова словаря: запас из words-manager и id сыгранных по
+                   уровням. Сыгранное — показанное: остаток руки свободен */
+                hand: [],
+                played: {},
+                wordSourceSet: false,
                 drawList: [],
                 drawTempList: [],
                 winProcessed: false,
@@ -358,7 +387,8 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 room.soloMode = !командный;
                 room.mode = командный ? 'team' : 'solo';
                 room.level = {easy: 1, normal: 2, hard: 3, nometa: 5}[(турик[2] || "easy").toLowerCase()];
-                this.state.roomWordsList = shuffleArray([...defaultWords[room.level]]);
+                this.state.wordSourceSet = true;
+                this.fillHand();
                 /* Швейцарка считает счёт этапа живым счётом комнаты: тайбрейков
                    в ней нет вовсе, поэтому и снимок после четвёртого раунда ей
                    не нужен — переигранный из-за лагов раунд просто учитывается */
@@ -387,6 +417,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         fs.readFile(`${appDir}/custom/${имяПака}.json`, "utf8", (err, str) => {
                             if (!str) return;
                             const data = JSON.parse(str);
+                            this.resetWordSource();
                             this.state.roomWordsList = shuffleArray(data.wordList);
                             room.wordIndex = 0;
                             room.wordsEnded = false;
@@ -608,12 +639,16 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         room.currentWords.push({
                             points: 1,
                             word: this.state.activeWord,
+                            id: this.state.activeWordId,
                             reported: isWordReported(this.state.activeWord, room.level === 5)
                         });
                         recordWordTime();
                     }
                     send(room.onlinePlayers, "active-word", null);
                     this.state.activeWord = undefined;
+                    this.state.activeWordId = null;
+                    /* запас к следующему раунду — пока идёт подсчёт */
+                    this.fillHand();
                     calcWordPoints();
                     if (room.phase !== 1) {
                         if (!room.soloMode)
@@ -685,9 +720,11 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                                 send(user, "message", "You did something wrong");
                         } else {
                             room.level = difficulty;
-                            this.state.roomWordsList = shuffleArray([...defaultWords[difficulty]]);
+                            this.resetWordSource();
+                            this.state.wordSourceSet = true;
                             room.wordIndex = 0;
                             room.wordsEnded = false;
+                            this.fillHand();
                         }
                         update();
                     }
@@ -958,7 +995,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                     room.onlinePlayers.add(user);
                     room.playerNames[user] = data.userName.substr && data.userName.substr(0, 60);
 
-                    if (!this.state.roomWordsList)
+                    if (!this.state.wordSourceSet)
                         selectWordSet(room.rankedMode === 'nometa' ? 5 : room.rankedMode === 'easy' ? 1 : 2);
                     if (room.currentPlayer === user && this.state.activeWord)
                         send(user, "active-word", {
@@ -1070,6 +1107,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                                 teamCount: Object.keys(room.teams).length,
                                 gameEntryIndex: this.state.gameEntryIndex || 0,
                             };
+                            this.fillHand();
                             startTimer();
                         }
                     }
@@ -1079,17 +1117,19 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         if (room.currentWords.length > 99)
                             endRound();
                         else if (room.currentBet > room.currentWords.length + 1) {
-                            if (room.wordIndex < this.state.roomWordsList.length) {
-                                const randomWord = this.state.roomWordsList[room.wordIndex++];
+                            const nextWord = this.drawWord();
+                            if (nextWord) {
                                 if (this.state.activeWord) {
                                     room.currentWords.push({
                                         points: 1,
                                         word: this.state.activeWord,
+                                        id: this.state.activeWordId,
                                         reported: isWordReported(this.state.activeWord, room.level === 5)
                                     });
                                     recordWordTime();
                                 }
-                                this.state.activeWord = randomWord;
+                                this.state.activeWord = nextWord.text;
+                                this.state.activeWordId = nextWord.id;
                                 if (this.state.round && this.state.round.lastWordTime == null)
                                     this.state.round.lastWordTime = Date.now();
                                 send(room.currentPlayer, "active-word", {
@@ -1262,6 +1302,8 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 "setup-words": (user, packName, words) => {
                     if (room.hostId === user && words.length <= 10000) {
                         if (words) {
+                            this.resetWordSource();
+                            this.state.wordSourceSet = true;
                             this.state.roomWordsList = shuffleArray(words);
                             room.wordIndex = 0;
                             room.wordsEnded = false;
@@ -1276,6 +1318,8 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         fs.readFile(`${appDir}/custom/${packName}.json`, "utf8", (err, str) => {
                             if (str) {
                                 const data = JSON.parse(str);
+                                this.resetWordSource();
+                                this.state.wordSourceSet = true;
                                 this.state.roomWordsList = shuffleArray(data.wordList);
                                 room.wordIndex = 0;
                                 room.wordsEnded = false;
@@ -1634,6 +1678,79 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
             };
         }
 
+        /* Сменился источник слов (уровень, пак): рука и вшитый список
+           прежнего больше не годятся, ответ запроса в полёте — тоже */
+        resetWordSource() {
+            this.state.hand = [];
+            this.state.played = this.state.played || {};
+            this.state.fallbackList = null;
+            this.state.fallbackIndex = 0;
+            this.handLoad = null;
+            this.handToken = (this.handToken || 0) + 1;
+        }
+
+        /* Догрузить руку до пачки, если в ней меньше HAND_MIN. Один запрос
+           за раз; ответ для уже сменённого уровня выбрасываем */
+        fillHand() {
+            const room = this.room, state = this.state;
+            if (room.level === 0 || !wordsApi.enabled || Date.now() < wordsApiRetryAt)
+                return Promise.resolve();
+            if (this.handLoad)
+                return this.handLoad;
+            if (state.hand.length >= HAND_MIN)
+                return Promise.resolve();
+            const
+                level = room.level,
+                token = this.handToken,
+                played = state.played[level] = state.played[level] || [],
+                {dictionary, ratio} = wordSource(level);
+            this.handLoad = wordsApi.words({
+                dictionary,
+                ratio,
+                count: HAND_BATCH - state.hand.length,
+                exclude: played.concat(state.hand.map((it) => it.id)),
+            }).then(({words, reset}) => {
+                if (token !== this.handToken) return;
+                /* словарь кончился: сыгранные начинаем заново с этой выдачи */
+                if (reset)
+                    state.played[level] = [];
+                state.hand.push(...words);
+            }).catch((error) => {
+                wordsApiRetryAt = Date.now() + API_RETRY_DELAY;
+                registry.log(`alias words-manager: ${error.message}`);
+            }).finally(() => {
+                if (token === this.handToken)
+                    this.handLoad = null;
+            });
+            return this.handLoad;
+        }
+
+        /* Следующее слово раунда: {id, text}; у пака и вшитого словаря id нет.
+           null — кончился пак */
+        drawWord() {
+            const room = this.room, state = this.state;
+            if (room.level === 0) {
+                if (state.roomWordsList && room.wordIndex < state.roomWordsList.length)
+                    return {id: null, text: state.roomWordsList[room.wordIndex++]};
+                return null;
+            }
+            let word = state.hand.shift();
+            if (word)
+                (state.played[room.level] = state.played[room.level] || []).push(word.id);
+            else {
+                /* words-manager молчит или рука ещё не приехала — вшитый словарь,
+                   по кругу, как раньше колода */
+                if (!state.fallbackList || state.fallbackIndex >= state.fallbackList.length) {
+                    state.fallbackList = shuffleArray([...fallbackWords[room.level]]);
+                    state.fallbackIndex = 0;
+                }
+                word = {id: null, text: state.fallbackList[state.fallbackIndex++]};
+            }
+            if (state.hand.length < HAND_MIN / 2)
+                this.fillHand();
+            return word;
+        }
+
         getPlayerCount() {
             return Object.keys(this.room.playerNames).length;
         }
@@ -1651,18 +1768,25 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 room: this.room,
                 state: {
                     activeWord: this.state.activeWord,
-                    roomWordsList: null
-
+                    activeWordId: this.state.activeWordId,
+                    /* id сыгранных — чтобы после рестарта не пошли по
+                       второму кругу; руку и вшитый список собираем заново */
+                    played: this.state.played
                 }
             };
         }
 
         setSnapshot(snapshot) {
             Object.assign(this.room, snapshot.room);
-            this.state = snapshot.state;
+            this.state = Object.assign({hand: [], played: {}}, snapshot.state, {
+                hand: [],
+                roomWordsList: null,
+                wordSourceSet: true,
+            });
             if (this.room.level === 0)
                 this.room.level = 2;
-            this.state.roomWordsList = shuffleArray([...defaultWords[this.room.level]]);
+            this.resetWordSource();
+            this.fillHand();
             this.room.phase = 0;
             this.room.currentBet = Infinity;
             this.room.timer = null;
