@@ -37,7 +37,7 @@ class Teams extends React.Component {
                             {data.soloMode ? "" : (<div className="score" onTouchStart={(e) => e.target.focus()}>
                                 {data.hostId === data.userId ?
                                     (<i className="material-icons host-button change-score"
-                                        title="Change"
+                                        title="Изменить"
                                         onClick={(evt) => game.handleSetScore(teamId, evt)}>
                                         edit
                                     </i>) : ""}
@@ -212,7 +212,7 @@ class Player extends React.Component {
                             negative: data.playerWordPoints[id] < 0
                         })}>{Math.abs(data.playerWordPoints[id])}</span>) : ""}{data.hostId === data.userId ?
                         (<i className="material-icons host-button change-player-score"
-                            title="Change"
+                            title="Изменить"
                             onClick={(evt) => game.handleSetPlayerScore(id, evt)}>
                             edit
                         </i>) : ""})</span>) : ""}
@@ -220,31 +220,31 @@ class Player extends React.Component {
                     <div className="player-host-controls">
                         {isHost && !this.props.spectator && id !== data.currentPlayer && id !== data.currentAssistant ?
                             (<i className="material-icons host-button"
-                                title="Give turn"
+                                title="Передать ход"
                                 onClick={(evt) => game.handleSetTurn(id, evt)}>
                                 reply
                             </i>) : ""}
                         {isHost && !this.props.spectator && data.soloMode && id !== data.currentPlayer && id !== data.currentAssistant ?
                             (<i className="material-icons host-button"
-                                title="Set assistant"
+                                title="Сделать угадывающим"
                                 onClick={(evt) => game.handleSetAssistant(id, evt)}>
                                 reply_all
                             </i>) : ""}
                         {canGiveHost && data.hostId !== id ?
                             (<i className="material-icons host-button"
-                                title="Give host"
+                                title="Передать хоста"
                                 onClick={(evt) => game.handleGiveHost(id, evt)}>
                                 vpn_key
                             </i>) : ""}
                         {isHost && data.userId !== id ?
                             (<i className="material-icons host-button"
-                                title="Remove"
+                                title="Удалить"
                                 onClick={(evt) => game.handleRemovePlayer(id, evt, this.props.spectator)}>
                                 delete_forever
                             </i>) : ""}
                         {(data.hostId === id) ? (
                             <i className="material-icons host-button inactive"
-                               title="Game host">
+                               title="Хост">
                                 stars
                             </i>
                         ) : ""}
@@ -368,7 +368,7 @@ class Game extends React.Component {
         ;
         this.socket.on("prompt-delete-prev-room", (roomList) => {
             if (localStorage.acceptDelete =
-                prompt(`Limit for hosting rooms per IP was reached: ${roomList.join(", ")}. Delete one of rooms?`, roomList[0]))
+                prompt(`С одного IP открыто слишком много комнат: ${roomList.join(", ")}. Удалить одну из них?`, roomList[0]))
                 location.reload();
         });
         this.socket.on("reload", () => {
@@ -539,7 +539,7 @@ class Game extends React.Component {
     }
 
     handleClickChangeName() {
-        popup.prompt({content: "New name", value: window.commonRoom.getPlayerName(this.state.userId) || ""}, (evt) => {
+        popup.prompt({content: "Новое имя", value: window.commonRoom.getPlayerName(this.state.userId) || ""}, (evt) => {
             if (evt.proceed && evt.input_value.trim()) {
                 this.socket.emit("change-name", evt.input_value.trim());
                 localStorage.userName = evt.input_value.trim();
@@ -557,7 +557,7 @@ class Game extends React.Component {
 
     handleClickRestart() {
         if (!this.gameIsOver)
-            popup.confirm({content: "Restart? Are you sure?"}, (evt) => evt.proceed && this.socket.emit("restart-game"));
+            popup.confirm({content: "Начать заново? Точно?"}, (evt) => evt.proceed && this.socket.emit("restart-game"));
         else if (this.unsavedRankedResults)
             popup.confirm({content: "Результаты рейтинговой игры будут потеряны. Вы уверены?"}, (evt) => evt.proceed && this.socket.emit("restart-game"))
         else
@@ -770,7 +770,7 @@ class Game extends React.Component {
         const name = window.commonRoom.getPlayerName(id);
         if (!this.state.ranked || this.state.phase === 0 || isSpectator) {
             if (this.state.phase !== 0 && !isSpectator)
-                popup.confirm({content: `Removing ${name}?`}, (evt) => evt.proceed && this.socket.emit("remove-player", id));
+                popup.confirm({content: `Удалить ${name}?`}, (evt) => evt.proceed && this.socket.emit("remove-player", id));
             else
                 this.socket.emit("remove-player", id);
         } else
@@ -779,7 +779,7 @@ class Game extends React.Component {
 
     handleGiveHost(id, evt) {
         evt.stopPropagation();
-        popup.confirm({content: `Give host ${window.commonRoom.getPlayerName(id)}?`}, (evt) => evt.proceed && this.socket.emit("give-host", id));
+        popup.confirm({content: `Передать хоста ${window.commonRoom.getPlayerName(id)}?`}, (evt) => evt.proceed && this.socket.emit("give-host", id));
     }
 
     handleSetTurn(id, evt) {
@@ -795,7 +795,7 @@ class Game extends React.Component {
     handleSetScore(id, evt) {
         evt.stopPropagation();
         popup.prompt({
-            content: "Score",
+            content: "Очки",
             value: this.state.teams[id].score
         }, (evt) => evt.proceed && this.socket.emit("set-score", {
             teamId: id,
@@ -806,7 +806,7 @@ class Game extends React.Component {
     handleSetPlayerScore(id, evt) {
         evt.stopPropagation();
         popup.prompt({
-            content: "Score",
+            content: "Очки",
             value: this.state.playerScores[id] && this.state.playerScores[id].score || "0"
         }, (evt) => evt.proceed && this.socket.emit("set-player-score", {
             playerId: id,
@@ -849,14 +849,7 @@ class Game extends React.Component {
     }
 
     handleClickOpenCustom() {
-        this.socket.emit("words-pack-list");
-        this.setState(Object.assign({}, this.state, {
-            customModalActive: true,
-            wordCustomCount: 0
-        }), () => {
-            if (!name && document.getElementById("custom-word-area"))
-                document.getElementById("custom-word-area").focus();
-        });
+        this.setState({customModalActive: true});
     }
 
     handleClickOpenRanked() {
@@ -916,15 +909,15 @@ class Game extends React.Component {
                     hasPlayers = firstTeam && (!data.soloMode ? firstTeam.players.length > 0 : firstTeam.players.length > 1);
                     if (hasPlayers && (!data.ranked || firstTeam.players.length === 4)) {
                         if (isHost) {
-                            statusText = "You can start the game";
-                            actionText = "Start";
+                            statusText = "Можно начинать";
+                            actionText = "Начать";
                         } else
-                            statusText = "Host can start the game";
+                            statusText = "Начать может хост";
                     } else {
                         if (!data.ranked)
-                            statusText = "Waiting for players";
+                            statusText = "Ждём игроков";
                         else
-                            statusText = "Waiting for 4 players";
+                            statusText = "Нужно хотя бы 4 игрока";
                     }
                 } else if (data.phase === 1) {
                     if (data.soloModeRound >= data.soloModeGoal) {
@@ -932,11 +925,11 @@ class Game extends React.Component {
                         data.gameIsOver = true;
                         const playerWin = Object.keys(data.playerScores).sort((idA, idB) =>
                             (data.playerScores[idB] + (data.playerWordPoints[idB] || 0)) - (data.playerScores[idA] + (data.playerWordPoints[idA] || 0)))[0];
-                        statusText = `Player ${window.commonRoom?.getPlayerName(playerWin)} wins!`;
+                        statusText = `Победил ${window.commonRoom?.getPlayerName(playerWin)}!`;
                         data.showWatermark = true;
                         if (data.ranked && !data.rankedResultsSaved && data.hostId === data.userId) {
                             this.unsavedRankedResults = true;
-                            actionText = "Save";
+                            actionText = "Сохранить";
                         }
                     }
                     if (Object.keys(data.teams).indexOf(data.currentTeam) === 0) {
@@ -964,23 +957,23 @@ class Game extends React.Component {
                     //showWordsBet = true;
                     if (!gameIsOver) {
                         if (isTurn && (!data.soloMode ? data.readyPlayers.length === currentTeam.players.length : data.readyPlayers.length === 2)) {
-                            actionText = "Start!";
-                            statusText = "Prepare to explain things";
+                            actionText = "Начать!";
+                            statusText = "Приготовься объяснять";
                         } else if (isTeamTurn) {
-                            actionText = "Ready";
-                            statusText = "Waiting for team.";
+                            actionText = "Готов";
+                            statusText = "Ждём команду.";
                         } else
-                            statusText = "Waiting for other team.";
+                            statusText = "Ждём другую команду.";
                     }
                     this.gameIsOver = gameIsOver;
                 } else if (data.phase === 2) {
                     if (isTeamTurn && (!data.deafMode ? isTurn : !isTurn)) {
-                        statusText = !data.deafMode ? "Explain things!" : "Call out things!";
-                        actionText = "Next";
+                        statusText = !data.deafMode ? "Объясняй!" : "Угадывай!";
+                        actionText = "Дальше";
                     } else if (isTeamTurn)
-                        statusText = data.deafMode ? "Explain things!" : "Call out things!";
+                        statusText = data.deafMode ? "Объясняй!" : "Угадывай!";
                     else
-                        statusText = "Other team playing, keep silent.";
+                        statusText = "Играет другая команда — молчим.";
                     const timerSecondDiff = ((this.state.timer % 100) || 100);
                     if (this.state.timer - timerSecondDiff > 0) {
                         let timeStart = new Date();
@@ -994,10 +987,10 @@ class Game extends React.Component {
                 if (!gameIsOver) {
                     if (this.state.dictMode && this.state.dictLength === 0) {
                         actionText = null;
-                        statusText = "No more words, GG"
+                        statusText = "Слова кончились, GG"
                     } else if (data.wordsEnded) {
                         actionText = null;
-                        statusText = `No more words`;
+                        statusText = `Слова кончились`;
                     }
                 }
                 showWordsBet = false;
@@ -1014,7 +1007,7 @@ class Game extends React.Component {
                         })}>
                             <div className="teams-pane">
                                 <div
-                                    title={`${this.state.dictInitLength - this.state.dictLength} of ${this.state.dictInitLength} completed`}
+                                    title={`${this.state.dictInitLength - this.state.dictLength} из ${this.state.dictInitLength} пройдено`}
                                     className={cs("dict-progress", {active: this.state.dictMode})}
                                 >
                                     <div className="dict-progress-bar"
@@ -1023,7 +1016,7 @@ class Game extends React.Component {
                                 {data.drawMode ? (<div id="draw-pane">
                                     <i className={cs("material-icons", "button-clear-draw", {active: data.currentPlayer === data.userId})}
                                        onClick={(evt) => this.handleClickDrawClear(evt)}>delete_forever</i></div>) : ""}
-                                {data.soloMode ? (data.ranked ? "Ranked players" : "Players") : "Teams"}:
+                                {data.soloMode ? (data.ranked ? "Игроки Ranked" : "Игроки") : "Команды"}:
                                 <Teams data={this.state} game={this}/>
                                 <br/>
                                 {/* В турике блок зрителей на залоченной комнате скрыт целиком:
@@ -1033,7 +1026,7 @@ class Game extends React.Component {
                                     active: this.state.phase === 0
                                         || (!data.turik && this.state.spectators && this.state.spectators.length)
                                 })}>
-                                    Spectators:
+                                    Зрители:
                                     <br/>
                                     <Spectators data={this.state} game={this}/>
                                 </div>
@@ -1046,7 +1039,7 @@ class Game extends React.Component {
                                 <div className="action-pane">
                                     <div className="status-text">
                                         {statusText}
-                                        <span className={cs("words-bet-label", {active: showWordsBet})}> Words: </span>
+                                        <span className={cs("words-bet-label", {active: showWordsBet})}> Слов: </span>
                                         <input
                                             className={cs("words-bet-input", {active: showWordsBet})}
                                             disabled={!(isTurn && this.state.phase === 1)}
@@ -1068,7 +1061,7 @@ class Game extends React.Component {
                                     <div>
                                         <div className="little-controls">
                                             <div className="game-settings">
-                                                <div className="set-goal"><i title="goal"
+                                                <div className="set-goal"><i title="Очки до победы"
                                                                              className="material-icons">flag</i>
                                                     {settingsMode && this.state.soloMode ? `${this.state.soloModeRound}/` : ""}
                                                     {settingsMode ? (<input id="goal"
@@ -1083,7 +1076,7 @@ class Game extends React.Component {
                                                         ? `${this.state.soloModeRound}/${this.state.soloModeGoal}`
                                                         : this.state.goal}</span>)}
                                                 </div>
-                                                <div className="set-round-time"><i title="time"
+                                                <div className="set-round-time"><i title="Время раунда"
                                                                                    className="material-icons">timer</i>
                                                     {(settingsMode) ? (<input id="round-time"
                                                                               type="number"
@@ -1112,11 +1105,20 @@ class Game extends React.Component {
                                             })}
                                                  onClick={() => this.handleClickSetMode('deaf')}>deaf
                                             </div>
+                                            {/* Ranked — режим игры, не словарь: рядом с team / solo / deaf */}
+                                            <div className={cs("team-mode", "ranked-mode", "settings-button", {
+                                                "level-selected": this.state.ranked || this.state.rankedNoMeta
+                                            })}
+                                                 title="Ranked"
+                                                 onClick={() => this.handleClickOpenRanked()}>
+                                                <i className="material-icons">emoji_events</i>ranked{data.rankedNoMeta ? " · no meta" : ""}
+                                            </div>
                                             {(settingsMode || (isHost && data.ranked && data.phase === 0)) ? (
                                                 <>
                                                     <div className="spacer"/>
                                                     <div className="shuffle-players settings-button"
-                                                         onClick={() => this.handleClickShuffle()}>shuffle players&nbsp;
+                                                         onClick={() => this.handleClickShuffle()}
+                                                         title="Перемешать игроков">
                                                         <i
                                                             className="material-icons">casino</i>
                                                     </div>
@@ -1129,7 +1131,7 @@ class Game extends React.Component {
                                                     "level-selected": !data.drawMode
                                                 })}
                                                 onClick={() => this.handleClickToggleDrawMode(false)}><i
-                                                className="material-icons">record_voice_over</i>Explain
+                                                className="material-icons">record_voice_over</i>Объяснять
                                             </div>
                                             <div
                                                 className={cs({
@@ -1137,7 +1139,7 @@ class Game extends React.Component {
                                                     "level-selected": data.drawMode
                                                 })}
                                                 onClick={() => this.handleClickToggleDrawMode(true)}><i
-                                                className="material-icons">gesture</i>Draw
+                                                className="material-icons">gesture</i>Рисовать
                                             </div>
                                         </div>
                                         <div className="start-game-buttons">
@@ -1176,32 +1178,27 @@ class Game extends React.Component {
                                         </div>
                                         <div className="start-game-buttons row-2">
                                             <div
-                                                className={cs("custom-game-button", {
-                                                    "settings-button": true,
-                                                    "level-selected": this.state.level === 0,
-                                                    "has-pack-name": this.state.packName
-                                                })}
-                                                onClick={() => this.handleClickOpenCustom()}>
-                                                <i
-                                                    className="material-icons">accessible</i>Custom{this.state.packName
-                                                ? `: ${this.state.packName}` : ""}
-                                            </div>
-                                            <div
-                                                className={cs("ranked-game-button", "settings-button", {
-                                                    "level-selected": this.state.ranked || this.state.rankedNoMeta
-                                                })}
-                                                onClick={() => this.handleClickOpenRanked()}>
-                                                <i
-                                                    className="material-icons">emoji_events</i>Ranked
-                                                {data.rankedNoMeta ? <div class="no-meta-badge">No meta</div> : ''}
-                                            </div>
-                                            <div
                                                 className={cs("meta-game-button", {
                                                     "settings-button": settingsMode,
                                                     "level-selected": this.state.level === 5
                                                 })}
                                                 onClick={() => this.handleClickLevel(5)}><i
-                                                className="material-icons">psychology</i>No meta
+                                                className="material-icons">psychology</i>No meta<span
+                                                className="level-hint"
+                                                data-hint="Специальный словарь, адаптированный для объяснений по смыслу"><i
+                                                className="material-icons">help_outline</i></span>
+                                            </div>
+                                            <div
+                                                className={cs("custom-game-button", {
+                                                    "settings-button": true,
+                                                    "level-selected": this.state.level === 0,
+                                                    "has-pack-name": this.state.packName
+                                                })}
+                                                title={this.state.packName || "Выбор пака"}
+                                                onClick={() => this.handleClickOpenCustom()}>
+                                                <i
+                                                    className="material-icons">style</i>Тематический{this.state.packName
+                                                ? `: ${this.state.packName}` : ""}
                                             </div>
                                         </div>
                                     </div>
@@ -1429,7 +1426,7 @@ class Game extends React.Component {
                             {data.rankedModalActive ? (<div className="ranked-modal">
                                 <div className="ranked-modal-content">
                                     <div className="ranked-title">
-                                        Ranked mode
+                                        Ranked-режим
                                         <div className="ranked-modal-close"
                                              onClick={() => this.handleClickCloseRanked()}>✕
                                         </div>

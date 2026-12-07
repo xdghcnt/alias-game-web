@@ -333,6 +333,8 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 turikLiveScore: false,
                 turikStageRounds: 4,
                 packName: null,
+                /* id пака words-manager; у пака турика по имени — нет */
+                packId: null,
                 customWordsLimit: registry.config.customWordsLimit,
                 managedVoice: true,
                 rankedUsers: {},
@@ -714,10 +716,11 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                     if (!isNaN(parseFloat(wordSet))) {
                         room.currentWords = [];
                         room.packName = null;
+                        room.packId = null;
                         const difficulty = parseFloat(wordSet);
                         if (!~[1, 2, 3, 4, 5].indexOf(difficulty) > 0) {
                             if (user)
-                                send(user, "message", "You did something wrong");
+                                send(user, "message", "Что-то пошло не так");
                         } else {
                             room.level = difficulty;
                             this.resetWordSource();
@@ -1299,38 +1302,18 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 /* "view-words-pack" и "words-pack-list" живут в движке
                    (ws-server-engine/room.js) — здесь лежали их дословные копии,
                    которые перекрывали движковые через spread eventHandlers. */
-                "setup-words": (user, packName, words) => {
-                    if (room.hostId === user && words.length <= 10000) {
-                        if (words) {
-                            this.resetWordSource();
-                            this.state.wordSourceSet = true;
-                            this.state.roomWordsList = shuffleArray(words);
-                            room.wordIndex = 0;
-                            room.wordsEnded = false;
-                            room.level = 0;
-                            room.packName = packName;
-                            update();
-                        }
+                /* Пак из words-manager по id (WordPackSelector в движке);
+                   ручного списка в комнате больше нет — веха 11 words-manager */
+                "setup-words-preset": async (user, packId) => {
+                    if (room.hostId !== user) return;
+                    let pack;
+                    try {
+                        pack = await this.loadWordPack(packId);
+                    } catch (e) {
+                        return;
                     }
-                },
-                "setup-words-preset": (user, packName) => {
-                    if (room.hostId === user) {
-                        fs.readFile(`${appDir}/custom/${packName}.json`, "utf8", (err, str) => {
-                            if (str) {
-                                const data = JSON.parse(str);
-                                this.resetWordSource();
-                                this.state.wordSourceSet = true;
-                                this.state.roomWordsList = shuffleArray(data.wordList);
-                                room.wordIndex = 0;
-                                room.wordsEnded = false;
-                                room.level = 0;
-                                room.packName = packName;
-                                update();
-                            }
-                            if (err)
-                                send(user, "message", JSON.stringify(err));
-                        });
-                    }
+                    this.setPack(pack);
+                    update();
                 },
                 "report-word": (user, word, level) => {
                     if (!isWordReported(word, room.level === 5) && room.currentWords.some((it) => it.word === word)
@@ -1678,6 +1661,20 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
             };
         }
 
+        /* Поставить пак: played — строки, уже сыгранные до рестарта */
+        setPack(pack, played) {
+            const room = this.room;
+            this.resetWordSource();
+            this.state.wordSourceSet = true;
+            const skip = new Set(played || []);
+            this.state.roomWordsList = shuffleArray(pack.items.filter((it) => !skip.has(it)));
+            room.wordIndex = 0;
+            room.wordsEnded = false;
+            room.level = 0;
+            room.packId = pack.id;
+            room.packName = pack.name;
+        }
+
         /* Сменился источник слов (уровень, пак): рука и вшитый список
            прежнего больше не годятся, ответ запроса в полёте — тоже */
         resetWordSource() {
@@ -1771,7 +1768,11 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                     activeWordId: this.state.activeWordId,
                     /* id сыгранных — чтобы после рестарта не пошли по
                        второму кругу; руку и вшитый список собираем заново */
-                    played: this.state.played
+                    played: this.state.played,
+                    /* строки пака, которые уже были, — сам пак после
+                       рестарта грузим заново по room.packId */
+                    packPlayed: this.room.packId && this.state.roomWordsList
+                        ? this.state.roomWordsList.slice(0, this.room.wordIndex) : undefined
                 }
             };
         }
@@ -1783,8 +1784,31 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 roomWordsList: null,
                 wordSourceSet: true,
             });
-            if (this.room.level === 0)
-                this.room.level = 2;
+            const packPlayed = this.state.packPlayed;
+            delete this.state.packPlayed;
+            if (this.room.level === 0) {
+                if (this.room.packId) {
+                    /* пока пак едет, раунд не начнётся: слов нет — комната
+                       ждёт так же, как ждала бы пустой пак */
+                    const packId = this.room.packId;
+                    this.loadWordPack(packId).then((pack) => {
+                        if (this.room.packId !== packId) return;
+                        this.setPack(pack, packPlayed);
+                        this.updatePublicState();
+                    }).catch(() => {
+                        if (this.room.packId !== packId) return;
+                        this.room.packId = null;
+                        this.room.packName = null;
+                        this.room.level = 2;
+                        this.resetWordSource();
+                        this.fillHand();
+                        this.updatePublicState();
+                    });
+                } else {
+                    this.room.level = 2;
+                    this.room.packName = null;
+                }
+            }
             this.resetWordSource();
             this.fillHand();
             this.room.phase = 0;
