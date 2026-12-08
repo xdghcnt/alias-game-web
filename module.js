@@ -3,15 +3,12 @@ const fs = require("fs");
 /* turikAdmins — дискорд-айди организаторов турика (можно через запятую). Они
    назначают хоста в любой комнате, не будучи хостом: турик ведут снаружи, и
    ждать, пока действующий хост сам передаст управление, некогда. */
-function init(wsServer, path, moderKey, turikAdmins, sortMode) {
+function init(wsServer, path, moderKey, turikAdmins) {
     const
         fs = require('fs'),
         crypto = require('crypto'),
         app = wsServer.app,
-        registry = wsServer.users,
-        autoDenialRules = [
-            [1, 3], [1, 4], [1, 0], [2, 4]
-        ];
+        registry = wsServer.users;
 
 
     const appDir = registry.config.appDir || __dirname;
@@ -25,65 +22,17 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
             if (userId) turikAdminIds.add(userId);
         }
     })();
-    let reportedWordsData = [], rankedGames = [];
-    let reportedWords = [], reportedWordsNoMeta = [];
-    let reportedWordsView = [];
-
-    const isWordReported = (word, isNoMeta) => {
-        return isNoMeta ? reportedWordsNoMeta.includes(word) : reportedWords.includes(word);
-    };
+    let rankedGames = [];
 
     let existingPacks = new Set();
     const updateExistingPacks = () => {
         fs.readdir(`${appDir}/custom`, (err, files) => {
             if (!err && files) {
                 existingPacks = new Set(files.filter(f => f.endsWith('.json')).map(f => f.replace('.json', '')));
-                updateReportView();
             }
         });
     };
-    const updateReportView = () => {
-        const groups = {};
-        const flatReports = [];
-        reportedWordsData.forEach(report => {
-            if (report.custom || (report.wordList && report.wordList.length > 1)) {
-                if (report.custom)
-                    report.exists = existingPacks.has(report.packName);
-                flatReports.push(report);
-            } else {
-                const word = report.word || (report.wordList ? report.wordList[0] : null);
-                if (word) {
-                    const isNoMeta = report.level === 5 || report.currentLevel === 5;
-                    const key = word + (isNoMeta ? "_nometa" : "");
-                    if (!groups[key]) groups[key] = [];
-                    groups[key].push(report);
-                }
-            }
-        });
-        const structured = [];
-        flatReports.forEach(r => structured.push(r));
-        Object.keys(groups).forEach(key => {
-            const reports = groups[key];
-            const latest = reports[reports.length - 1];
-            const history = reports.slice(0, reports.length - 1).reverse();
-            structured.push({
-                ...latest,
-                history: history
-            });
-        });
-        structured.sort((a, b) => {
-            const aProcessed = !!a.processed;
-            const bProcessed = !!b.processed;
-            if (aProcessed !== bProcessed)
-                return aProcessed ? 1 : -1;
-            return (b.datetime || 0) - (a.datetime || 0)
-        });
-        reportedWordsView = structured;
-    };
-
     const rankedUsers = JSON.parse(fs.readFileSync(`${appDir}/auth-users.json`));
-
-    const defaultWords = JSON.parse(fs.readFileSync(`${appDir}/moderated-words.json`));
 
     /* Слова приходят из words-manager (words-manager/DOMAIN.md, «API для игр»):
        комната держит запас в руке и докладывает его пачкой, сыгранные — по id
@@ -108,25 +57,6 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
     let wordsApiRetryAt = 0;
 
     updateExistingPacks();
-
-    fs.readFile(`${appDir}/reported-words.txt`, {encoding: "utf-8"}, (err, data) => {
-        if (data) {
-            data.split("\n").forEach((row) => {
-                if (row) {
-                    const parsed = JSON.parse(row);
-                    reportedWordsData.push(parsed);
-                    if (!parsed.processed && parsed.word) {
-                        if (parsed.currentLevel === 5 || parsed.level === 5) {
-                            reportedWordsNoMeta.push(parsed.word);
-                        } else {
-                            reportedWords.push(parsed.word);
-                        }
-                    }
-                }
-            });
-            updateReportView();
-        }
-    });
 
     fs.readFile(`${appDir}/ranked-games.txt`, {encoding: "utf-8"}, (err, data) => {
         if (data)
@@ -345,8 +275,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 /* комната турика: имя начинается на turik-. Клиенту это нужно,
                    чтобы убирать то, что мешает организатору вести игру */
                 turik: false,
-                mode: 'team',
-                sortMode
+                mode: 'team'
             };
             this.room = room;
             this.state = {
@@ -641,8 +570,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         room.currentWords.push({
                             points: 1,
                             word: this.state.activeWord,
-                            id: this.state.activeWordId,
-                            reported: isWordReported(this.state.activeWord, room.level === 5)
+                            id: this.state.activeWordId
                         });
                         recordWordTime();
                     }
@@ -1002,8 +930,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                         selectWordSet(room.rankedMode === 'nometa' ? 5 : room.rankedMode === 'easy' ? 1 : 2);
                     if (room.currentPlayer === user && this.state.activeWord)
                         send(user, "active-word", {
-                            word: this.state.activeWord,
-                            reported: isWordReported(this.state.activeWord, room.level === 5)
+                            word: this.state.activeWord
                         });
                     update();
                     if (room.drawMode && this.state.drawList.length)
@@ -1127,8 +1054,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                                     room.currentWords.push({
                                         points: 1,
                                         word: this.state.activeWord,
-                                        id: this.state.activeWordId,
-                                        reported: isWordReported(this.state.activeWord, room.level === 5)
+                                        id: this.state.activeWordId
                                     });
                                     recordWordTime();
                                 }
@@ -1137,8 +1063,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                                 if (this.state.round && this.state.round.lastWordTime == null)
                                     this.state.round.lastWordTime = Date.now();
                                 send(room.currentPlayer, "active-word", {
-                                    word: this.state.activeWord,
-                                    reported: isWordReported(this.state.activeWord, room.level === 5)
+                                    word: this.state.activeWord
                                 });
                                 if (room.deafMode) {
                                     this.wordSkippedCoolDown = true;
@@ -1316,334 +1241,6 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                     this.setPack(pack);
                     update();
                 },
-                "report-word": (user, word, level) => {
-                    if (!isWordReported(word, room.level === 5) && room.currentWords.some((it) => it.word === word)
-                        && room.level !== 0 && room.level !== level && [0, 1, 2, 3, 4, 5].includes(level)) {
-                        let currentLevel = room.level;
-                        const reportInfo = {
-                            datetime: +new Date(),
-                            user: user,
-                            authUser: room.authUsers[user]?._id,
-                            playerName: room.playerNames[user],
-                            word: word,
-                            currentLevel: currentLevel,
-                            level: level,
-                            processed: false,
-                            approved: null
-                        };
-                        room.currentWords.filter((it) => it.word === word)[0].reported = true;
-                        reportedWordsData.push(reportInfo);
-                        updateReportView();
-                        if (autoDenialRules.some((it) => it[0] === currentLevel && it[1] === level)) {
-                            reportInfo.processed = true;
-                            reportInfo.approved = false;
-                        } else {
-                            if (currentLevel === 5 || level === 5) {
-                                reportedWordsNoMeta.push(word);
-                            } else {
-                                reportedWords.push(word);
-                            }
-                        }
-                        fs.appendFile(`${appDir}/reported-words.txt`, `${JSON.stringify(reportInfo)}\n`, () => {
-                            if (sortMode) {
-                                const moderData = [{
-                                    "datetime": reportInfo.datetime,
-                                    "approved": true,
-                                    "level": level
-                                }];
-                                this.eventHandlers["apply-words-moderation"](user, moderKey, moderData);
-                                update();
-                            }
-                        });
-                        if (!sortMode) update();
-                    }
-                },
-                "get-word-reports-data": (user, data) => {
-                    const offset = data && data.offset || 0;
-                    const limit = data && data.limit || 250;
-                    const noMeta = data && data.noMeta || false;
-                    let newWords = 0;
-                    let approved = 0;
-                    let processed = 0;
-                    const filteredData = reportedWordsData.filter(it => noMeta ? (it.currentLevel === 5 || it.level === 5) : (it.currentLevel !== 5 && it.level !== 5));
-                    const filteredView = reportedWordsView.filter(it => noMeta ? (it.currentLevel === 5 || it.level === 5) : (it.currentLevel !== 5 && it.level !== 5));
-                    filteredData.forEach(it => {
-                        if (it.processed) processed++;
-                        if (it.approved) approved++;
-                        if (it.newWord && it.approved) newWords += (it.wordList ? it.wordList.length : 1);
-                    });
-                    send(user, "word-reports-data", {
-                        words: filteredView.slice(offset, offset + limit),
-                        total: filteredData.length,
-                        viewTotal: filteredView.length,
-                        offset,
-                        approved,
-                        processed,
-                        noMeta,
-                        new: newWords
-                    });
-                },
-                "apply-words-moderation": (user, sentModerKey, moderData) => {
-                    if (moderData && moderData[0] && sentModerKey === moderKey) {
-                        let hasChanges = false;
-                        const reportAchievements = [];
-                        moderData.forEach((moderData) => {
-                            reportedWordsData.some((reportData) => {
-                                if (reportData.datetime === moderData.datetime && !reportData.processed) {
-                                    hasChanges = true;
-                                    reportData.level = moderData.level;
-                                    reportData.processed = true;
-                                    reportData.approved = moderData.approved;
-                                    Object.assign(moderData, reportData);
-                                    if (reportData.currentLevel === 5 || reportData.level === 5) {
-                                        const reportedWordIndex = reportedWordsNoMeta.indexOf(moderData.word);
-                                        if (reportedWordIndex !== -1)
-                                            reportedWordsNoMeta.splice(reportedWordIndex, 1);
-                                    } else {
-                                        const reportedWordIndex = reportedWords.indexOf(moderData.word);
-                                        if (reportedWordIndex !== -1)
-                                            reportedWords.splice(reportedWordIndex, 1);
-                                    }
-                                    if (reportData.custom) {
-                                        if (reportData.approved) {
-                                            fs.rename(
-                                                `${appDir}/custom/new/${reportData.datetime}.json`,
-                                                `${appDir}/custom/${reportData.packName}.json`, () => {
-                                                    updateExistingPacks();
-                                                }
-                                            );
-                                            reportAchievements.push({
-                                                authUser: reportData.authUser,
-                                                achievement: registry.achievements.createPack.id
-                                            });
-                                        } else
-                                            fs.unlink(`${appDir}/custom/new/${reportData.datetime}.json`, () => {
-                                            });
-                                    } else {
-                                        if (reportData.approved) {
-                                            if (!reportData.newWord) {
-                                                const wordIndexToRemove = defaultWords[reportData.currentLevel].indexOf(reportData.word);
-                                                if (wordIndexToRemove !== -1) {
-                                                    defaultWords[reportData.currentLevel].splice(wordIndexToRemove, 1);
-                                                    if (reportData.level !== 0)
-                                                        defaultWords[reportData.level].push(reportData.word);
-                                                }
-                                                reportAchievements.push({
-                                                    authUser: reportData.authUser,
-                                                    achievement: registry.achievements.reportWords.id
-                                                });
-                                            } else {
-                                                reportData.wordList.filter((word) => {
-                                                    if (reportData.level === 5) {
-                                                        return (!defaultWords[5] || !~defaultWords[5].indexOf(word));
-                                                    } else {
-                                                        return !~defaultWords[1].indexOf(word)
-                                                            && !~defaultWords[2].indexOf(word)
-                                                            && !~defaultWords[3].indexOf(word)
-                                                            && !~defaultWords[4].indexOf(word);
-                                                    }
-                                                }).forEach((word) => {
-                                                    defaultWords[reportData.level].push(word);
-
-                                                    reportAchievements.push({
-                                                        authUser: reportData.authUser,
-                                                        achievement: registry.achievements.addWords.id
-                                                    });
-                                                });
-                                            }
-                                        }
-                                    }
-                                    return true;
-                                }
-                            });
-                        });
-                        updateReportView();
-                        (async () => {
-                            for (const item of reportAchievements) {
-                                if (item.authUser)
-                                    await registry.authUsers.processAchievement({authUser: item.authUser}, item.achievement);
-                            }
-                        })();
-                        if (!hasChanges)
-                            send(user, "word-reports-request-status", "Success");
-                        else
-                            fs.writeFile(`${appDir}/moderated-words.json`, JSON.stringify(defaultWords, null, 4), (err) => {
-                                if (!err) {
-                                    fs.writeFile(`${appDir}/reported-words.txt`,
-                                        reportedWordsData.map((it) => JSON.stringify(it)).join("\n") + "\n",
-                                        () => {
-                                            let aliasPlayers = [];
-                                            registry.roomManagers.forEach((roomManager, roomPath) => {
-                                                if (roomPath === path) {
-                                                    roomManager.rooms.forEach((roomData) => {
-                                                        aliasPlayers = aliasPlayers.concat([...roomData.room.onlinePlayers]);
-                                                    });
-                                                }
-                                            });
-                                            if (!sortMode)
-                                                // All alias rooms, not just this one: the room's own sender reaches only its users
-                                                registry.of(path).send(aliasPlayers, "word-report-notify", moderData);
-                                        }
-                                    );
-                                    if (!sortMode) {
-                                        send(user, "word-reports-request-status", "Success");
-                                    }
-                                } else
-                                    send(user, "word-reports-request-status", err.message)
-                            });
-                    } else
-                        send(user, "word-reports-request-status", "Wrong key");
-                },
-                "remove-user-reports": (user, sentModerKey, removeUser) => {
-                    if (removeUser && sentModerKey === moderKey) {
-                        reportedWordsData.forEach((reportData) => {
-                            if (!reportData.processed && reportData.user === removeUser) {
-                                reportData.processed = true;
-                                reportData.approved = false;
-                                if (reportData.custom)
-                                    fs.unlink(`${appDir}/custom/new/${reportData.datetime}.json`, () => {
-                                    });
-                            }
-                        });
-                        updateReportView();
-                        fs.writeFile(`${appDir}/reported-words.txt`,
-                            reportedWordsData.map((it) => JSON.stringify(it)).join("\n") + "\n",
-                            () => {
-                            }
-                        );
-                        if (!sortMode)
-                            send(user, "word-reports-request-status", "Success");
-                    } else
-                        send(user, "word-reports-request-status", "Wrong key");
-                },
-                "add-moder-report": (user, type, noMeta, sentModerKey, words) => {
-                    if (sentModerKey !== moderKey) {
-                        return send(user, "word-reports-request-status", "Wrong key");
-                    }
-                    if (noMeta && type !== "remove") {
-                        return send(user, "word-reports-request-status", "Invalid type for noMeta");
-                    }
-                    if (words && words.length) {
-                        let wordList = [...(new Set(words.split("\n").map((word) => word.trim().replace(/­/g, ""))))];
-                        wordList = wordList.filter((word) => word && word.trim().length > 0);
-                        const reportList = [];
-                        wordList.forEach((word) => {
-                            let currentLevel = null;
-                            if (noMeta) {
-                                if (defaultWords[5] && ~defaultWords[5].indexOf(word)) {
-                                    currentLevel = 5;
-                                }
-                            } else {
-                                [1, 2, 3, 4].some((level) => {
-                                    if (defaultWords[level] && ~defaultWords[level].indexOf(word)) {
-                                        currentLevel = level;
-                                        return true;
-                                    }
-                                });
-                            }
-                            
-                            if (currentLevel !== null) {
-                                let newLevel = 0;
-                                if (type === "edit") {
-                                    newLevel = currentLevel === 4 ? 3 : currentLevel + 1;
-                                }
-                                
-                                const reportInfo = {
-                                    datetime: +new Date(),
-                                    user: user,
-                                    authUser: room.authUsers[user]?._id,
-                                    playerName: room.playerNames[user],
-                                    word: word,
-                                    currentLevel: currentLevel,
-                                    level: newLevel,
-                                    processed: false,
-                                    approved: null
-                                };
-                                reportList.push(reportInfo);
-                                reportedWordsData.push(reportInfo);
-                                if (currentLevel === 5 || newLevel === 5) {
-                                    reportedWordsNoMeta.push(word);
-                                } else {
-                                    reportedWords.push(word);
-                                }
-                                updateReportView();
-                            }
-                        });
-                        if (reportList.length) {
-                            fs.appendFile(`${appDir}/reported-words.txt`,
-                                `${reportList.map((it) => JSON.stringify(it)).join("\n")}\n`, () => {
-                                });
-                            if (!sortMode) {
-                                send(user, "word-reports-request-status", "Silent Success");
-                            }
-                        }
-                    }
-                },
-                "add-words": (user, words, level, packName) => {
-                    if (words && words.length) {
-                        let wordList = [...(new Set(words.split("\n").map((word) => word.trim().replace(/­/g, ""))))];
-                        if (wordList[0] === "!edit" || wordList[0] === "!remove") return;
-                        if (level === "custom" && wordList.length <= room.customWordsLimit
-                            && packName && packName.length <= 40 && !~packName.indexOf("...")) {
-                            wordList = wordList.filter((word) => word
-                                && word.trim().length > 0);
-                            if (wordList.length > 0) {
-                                const reportInfo = {
-                                    datetime: +new Date(),
-                                    user: user,
-                                    authUser: room.authUsers[user]?._id,
-                                    playerName: room.playerNames[user],
-                                    custom: true,
-                                    packName: packName,
-                                    processed: false,
-                                    approved: null
-                                };
-                                fs.writeFile(`${appDir}/custom/new/${reportInfo.datetime}.json`, `${JSON.stringify({
-                                    wordList, author: reportInfo.playerName, packName
-                                }, null, true)}`, (err) => {
-                                    if (!err) {
-                                        reportedWordsData.push(reportInfo);
-                                        updateReportView();
-                                        fs.appendFile(`${appDir}/reported-words.txt`, `${JSON.stringify(reportInfo)}\n`, () => {
-                                        });
-                                    } else
-                                        send(user, err);
-                                });
-                            }
-                        } else if (wordList.length <= 50 && [1, 2, 3, 4, 5].includes(level)) {
-                            wordList = [...new Set(wordList.map((word) => word.toLowerCase()))];
-                            wordList = wordList.filter((word) => {
-                                if (!word || word.length > 50 || word.trim().length === 0) return false;
-                                if (level === 5) {
-                                    return (!defaultWords[5] || !~defaultWords[5].indexOf(word));
-                                } else {
-                                    return (!defaultWords[1] || !~defaultWords[1].indexOf(word))
-                                        && (!defaultWords[2] || !~defaultWords[2].indexOf(word))
-                                        && (!defaultWords[3] || !~defaultWords[3].indexOf(word))
-                                        && (!defaultWords[4] || !~defaultWords[4].indexOf(word));
-                                }
-                            });
-                            if (wordList.length > 0) {
-                                let datetime = +new Date();
-                                const reportList = wordList.map(word => ({
-                                    datetime: datetime++,
-                                    user: user,
-                                    authUser: room.authUsers[user]?._id,
-                                    playerName: room.playerNames[user],
-                                    newWord: true,
-                                    wordList: [word],
-                                    level: level,
-                                    processed: false,
-                                    approved: null
-                                }))
-                                reportedWordsData.push(...reportList);
-                                updateReportView();
-                                fs.appendFile(`${appDir}/reported-words.txt`, `${reportList.map((it) => JSON.stringify(it)).join("\n")}\n`, () => {
-                                });
-                            }
-                        }
-                    }
-                },
                 "toggle-ranked": (user, rankedMode) => {
                     if (room.phase === 0 && room.hostId === user && room.rankedUsers[user]?.moderator)
                         toggleRanked(!room.ranked, rankedMode);
@@ -1655,9 +1252,6 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                 },
                 "toggle-theme": (user) => {
                     registry.authUsers.processAchievement({user, room}, registry.achievements.aliasDarkTheme.id);
-                },
-                "allow-report": (user) => {
-                    registry.authUsers.processAchievement({user, room}, registry.achievements.allowReportsAlias.id);
                 }
             };
         }

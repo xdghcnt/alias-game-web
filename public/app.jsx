@@ -226,8 +226,6 @@ class Game extends React.Component {
                 needScroll = true;
             if (!this.state.drawMode && state.drawMode)
                 initDrawMode = true;
-            if (this.state && this.state.voiceEnabled === 2 && state.phase !== 2 && this.reportListToShow.length)
-                setTimeout(() => this.showReportNotify(), 1000);
             CommonRoom.processCommonRoom(state, this.state, {
                 maxPlayers: "∞",
                 largeImageKey: "alias",
@@ -247,14 +245,6 @@ class Game extends React.Component {
             this.setState(Object.assign({
                 userId: this.userId,
                 activeWord: this.state.activeWord,
-                activeWordReported: this.state.activeWordReported,
-                wordReportData: this.state.wordReportData,
-                wordReportNotify: this.state.wordReportNotify,
-                notificationPinned: this.state.notificationPinned,
-                wordAddCount: this.state.wordAddCount,
-                wordCustomCount: this.state.wordCustomCount,
-                wordAddLevel: this.state.wordAddLevel,
-                wordReportSent: this.state.wordReportSent,
                 wordPacks: this.state.wordPacks || {},
                 media: this.state.media || {
                     audioTracks: {}
@@ -273,24 +263,7 @@ class Game extends React.Component {
         });
         this.socket.on("active-word", (data) => {
             this.setState(Object.assign({}, this.state, {
-                activeWord: data && data.word,
-                activeWordReported: data && data.reported
-            }));
-        });
-        this.socket.on("word-reports-data", (reportStats) => {
-            const isReset = !reportStats.offset;
-            const newWords = isReset ? reportStats.words : [...this.state.wordReportData.words, ...reportStats.words];
-            this.setState(Object.assign({}, this.state, {
-                wordReportOffset: newWords.length,
-                wordReportData: {
-                    words: newWords,
-                    total: reportStats.total,
-                    viewTotal: reportStats.viewTotal,
-                    approved: reportStats.approved,
-                    processed: reportStats.processed,
-                    noMeta: reportStats.noMeta,
-                    new: reportStats.new
-                }
+                activeWord: data && data.word
             }));
         });
         this.socket.on("timer-end", () => {
@@ -298,22 +271,6 @@ class Game extends React.Component {
         });
         this.socket.on("message", text => {
             popup.alert({content: text});
-        });
-        this.socket.on("word-reports-request-status", text => {
-            this.setState(Object.assign({}, this.state, {
-                wordReportSent: false
-            }));
-            if (text !== "Silent Success") {
-                popup.alert({content: text});
-            }
-            if ((text === "Success" || text === "Silent Success") && this.state.wordReportData) {
-                const limit = this.state.wordReportData.words.length;
-                this.socket.emit("get-word-reports-data", {
-                    offset: 0,
-                    limit: limit,
-                    noMeta: this.state.wordReportNoMeta
-                });
-            }
         });
         window.socket.on("disconnect", (event) => {
             this.setState({
@@ -331,11 +288,6 @@ class Game extends React.Component {
         this.socket.on("reload", () => {
             setTimeout(() => window.location.reload(), 3000);
         });
-        this.socket.on("word-report-notify", (reportList) => {
-            this.reportListToShow = this.reportListToShow.concat(reportList);
-            if (this.state.phase !== 2)
-                this.showReportNotify();
-        });
         this.socket.on("ping", (id) => {
             this.socket.emit("pong", id);
         });
@@ -349,7 +301,6 @@ class Game extends React.Component {
         document.title = `Alias - ${initArgs.roomId}`;
         this.socket.emit("init", initArgs);
         this.timerSound = new Audio("/alias/beep.mp3");
-        this.reportListToShow = [];
         window.addEventListener("resize", () => {
             if (this.sketcher)
                 this.sketcher.reallign_width_parent_div();
@@ -396,36 +347,6 @@ class Game extends React.Component {
         this.sketcher.setInvert(!!parseInt(localStorage.darkThemeAlias));
         if (this.state.currentPlayer === this.state.userId)
             this.sketcher.setActive(true);
-    }
-
-    showReportNotify() {
-        let
-            newWordsCount = 0, newWordsCountDenied = 0,
-            approvedList = this.reportListToShow.filter((it) => it.approved && !it.newWord && !it.custom && it.level !== 0);
-        this.reportListToShow.forEach((it) => {
-            if (it.newWord)
-                if (it.approved)
-                    newWordsCount += it.wordList.length;
-                else
-                    newWordsCountDenied += it.wordList.length;
-        });
-        this.setState(Object.assign({}, this.state, {
-            wordReportNotify: {
-                approved: approvedList,
-                denied: this.reportListToShow.filter((it) => !it.approved && !it.newWord && !it.custom),
-                added: newWordsCount,
-                addDenied: newWordsCountDenied,
-                deleted: this.reportListToShow.filter((it) => it.approved && it.level === 0),
-                packsAdded: this.reportListToShow.filter((it) => it.custom && it.approved).length,
-                packsDenied: this.reportListToShow.filter((it) => it.custom && !it.approved).length
-            }
-        }));
-        document.getElementById("snackbar")?.classList?.add("show");
-        clearTimeout(this.wordReportNotifyTimeout);
-        this.wordReportNotifyTimeout = setTimeout(() => {
-            document.getElementById("snackbar")?.classList?.remove("show");
-        }, (approvedList.length * 1000) + 3000);
-        this.reportListToShow = [];
     }
 
     debouncedEmit(event, data) {
@@ -521,167 +442,8 @@ class Game extends React.Component {
             this.socket.emit("restart-game")
     }
 
-    handleClickGetReports() {
-        this.setState(Object.assign({}, this.state, {wordReportOffset: 0}), () => {
-            this.socket.emit("get-word-reports-data", {offset: 0, noMeta: this.state.wordReportNoMeta});
-        });
-    }
-
-    handleToggleReportNoMeta() {
-        this.setState(Object.assign({}, this.state, {
-            wordReportOffset: 0,
-            wordReportNoMeta: !this.state.wordReportNoMeta
-        }), () => {
-            this.socket.emit("get-word-reports-data", {offset: 0, noMeta: this.state.wordReportNoMeta});
-        });
-    }
-
-    handleClickCloseReports() {
-        this.setState(Object.assign({}, this.state, {
-            wordReportData: null
-        }));
-    }
-
-    handleClickShowPack(index) {
-        const wordReport = this.state.wordReportData.words[index];
-        if (!wordReport.wordList) {
-            wordReport.loading = true;
-            this.socket.emit("view-words-pack",
-                wordReport.processed ? wordReport.packName : wordReport.datetime,
-                index,
-                !wordReport.processed);
-        } else wordReport.wordList = null;
-        this.setState(Object.assign({}, this.state));
-    }
-
-    handleClickCloseWordAdd() {
-        this.setState(Object.assign({}, this.state, {
-            wordAddCount: null,
-            wordAddLevel: 2
-        }));
-    }
-
-    handleClickSubmitNewWords() {
-        if (!!parseInt(localStorage.aliasAllowReport)) {
-            const
-                words = document.getElementById("word-add-area").value,
-                wordsPackName = document.getElementById("word-add-pack-name").value.trim();
-            if (this.state.wordAddCount > 0
-                && (this.state.wordAddCount <= (this.state.wordAddLevel === "custom" ? this.state.customWordsLimit : 50))) {
-                if (this.state.wordAddLevel === "custom" && !wordsPackName)
-                    popup.alert({content: "Укажите название пака"});
-                else {
-                    this.socket.emit("add-words", words, this.state.wordAddLevel, wordsPackName);
-                    this.handleClickCloseWordAdd();
-                }
-            }
-        } else
-            popup.alert({content: "Чтобы получить доступ к добавлению слов, нужно включить его в окне просмотра репортов"});
-    }
-
     handleClickToggleRankedMode(rankedMode) {
         this.socket.emit('toggle-ranked', rankedMode);
-    }
-
-    handleWordAddChange(value) {
-        this.setState(Object.assign({}, this.state, {
-            wordAddCount: (value && value.split("\n").length) || 0
-        }));
-    }
-
-    handleWordAddLevel(value) {
-        this.setState(Object.assign({}, this.state, {
-            wordAddLevel: value
-        }));
-    }
-
-    handleClickOpenWordAdd() {
-        this.setState(Object.assign({}, this.state, {
-            wordAddCount: 0,
-            wordAddLevel: 2
-        }), () => {
-            document.getElementById("word-add-pack-name").value = "";
-            document.getElementById("word-add-area").value = "";
-            document.getElementById("word-add-area").focus();
-        });
-    }
-
-    handleClickShowMoreReports() {
-        const newOffset = this.state.wordReportData.words.length;
-        this.setState(Object.assign({}, this.state, {wordReportOffset: newOffset}), () => {
-            this.socket.emit("get-word-reports-data", {
-                offset: newOffset,
-                limit: 250,
-                noMeta: this.state.wordReportNoMeta
-            });
-        });
-    }
-
-    handleClickSubmitReports() {
-        const offset = this.state.wordReportOffset || 0;
-        const submitData = this.state.wordReportData.words.filter(
-            (it) => !it.processed && it.approved !== null
-        ).map((it) => ({datetime: it.datetime, approved: it.approved, level: it.level, offset}));
-        if (!this.state.wordReportSent && submitData.length) {
-            this.socket.emit("apply-words-moderation", document.getElementById("word-moder-key").value, submitData);
-            this.setState(Object.assign({}, this.state, {
-                wordReportSent: true
-            }));
-        }
-    }
-
-    handleClickAllowReport() {
-        localStorage.aliasAllowReport = !parseInt(localStorage.aliasAllowReport) ? 1 : 0;
-        if (localStorage.aliasAllowReport) {
-            this.socket.emit("allow-report");
-        }
-        this.setState(Object.assign({}, this.state));
-    }
-
-    handleCustomModerReport(type) {
-        const noMeta = this.state.wordReportData.noMeta;
-        const title = type === 'edit'
-            ? "Создать репорт на перенос"
-            : (noMeta ? "Создать репорт на удаление (no meta)" : "Создать репорт на удаление");
-
-        popup.textarea({content: title}, (evt1) => {
-            if (evt1.proceed && evt1.input_value) {
-                const words = evt1.input_value;
-                popup.prompt({content: "Moder key"}, (evt2) => {
-                    if (evt2.proceed && evt2.input_value) {
-                        this.socket.emit("add-moder-report", type, noMeta, evt2.input_value, words);
-                    }
-                });
-            }
-        });
-    }
-
-    toggleNotificationPinned() {
-        this.setState(Object.assign({}, this.state, {notificationPinned: !this.state.notificationPinned}));
-    }
-
-    handleWordReportApprove(index, state) {
-        const wordData = this.state.wordReportData.words[index];
-        if (wordData.approved == null || wordData.approved !== state)
-            wordData.approved = state;
-        else
-            wordData.approved = null;
-        this.setState(Object.assign({}, this.state, {
-            wordReportData: this.state.wordReportData
-        }));
-    }
-
-    toggleWordReportChangeTargetDifficulty(index) {
-        if (this.state.wordReportData.noMeta) return;
-        const word = this.state.wordReportData.words[index];
-        if (!word.processed) {
-            word.level++;
-            if (word.level === word.currentLevel)
-                word.level++;
-            if (word.level === 5)
-                word.level = word.newWord ? 1 : 0;
-            this.updateState();
-        }
     }
 
     handleToggleTheme() {
@@ -705,21 +467,6 @@ class Game extends React.Component {
 
     handleClickResume() {
         this.socket.emit("action");
-    }
-
-    removeUserReports(user, name) {
-        popup.confirm({content: `Remove all ${name}'s reports?`}, (evt) => {
-            if (evt.proceed) {
-                this.socket.emit("remove-user-reports", document.getElementById("word-moder-key").value, user);
-                this.reportData.forEach((wordData) => {
-                    if (!wordData.processed && wordData.user === user) {
-                        wordData.approved = false;
-                        wordData.processed = true;
-                    }
-                });
-                this.setState(Object.assign({}, this.state));
-            }
-        });
     }
 
     handleRemovePlayer(id, evt, isSpectator) {
@@ -779,13 +526,6 @@ class Game extends React.Component {
         this.debouncedEmit("set-round-time", value);
     }
 
-    handleClickReportWordLevel(word, level) {
-        if (!!parseInt(localStorage.aliasAllowReport))
-            this.socket.emit("report-word", word, level);
-        else
-            popup.alert({content: "Чтобы получить доступ к репорту слов, нужно включить его в окне просмотра репортов"});
-    }
-
     handleClickDrawClear(evt) {
         evt.stopPropagation();
         this.socket.emit("draw-clear");
@@ -821,20 +561,6 @@ class Game extends React.Component {
                 }));
             }, 1000);
         }
-    }
-
-    isAutoDenied(report) {
-        return [
-            [1, 3], [1, 4], [1, 0], [2, 4]
-        ].some((it) => it[0] === report.currentLevel && it[1] === report.level);
-    }
-
-    toggleWordHistory(it) {
-        if (it.wordHistory)
-            it.wordHistory = null;
-        else
-            it.wordHistory = it.history || [];
-        this.setState(this.state);
     }
 
     render() {
@@ -960,7 +686,6 @@ class Game extends React.Component {
                             "solo-mode": this.state.soloMode,
                             ranked: this.state.ranked,
                             isMobile: this.isMobile,
-                            "sort-mode": this.state.sortMode,
                         })}>
                             <div className="teams-pane">
                                 <div
@@ -1164,10 +889,10 @@ class Game extends React.Component {
                                     {this.state.userId === this.state.hostId ?
                                         <i onClick={() => this.socket.emit("set-room-mode", false)}
                                            className="material-icons exit settings-button">store</i> : ""}
-                                    <i onClick={() => this.handleClickGetReports()}
-                                       className="material-icons get-reports settings-button">assignment_late</i>
-                                    <i onClick={() => this.handleClickOpenWordAdd()}
-                                       className="material-icons get-reports settings-button">add_box</i>
+                                    {/* вместо модерации в игре — words-manager на сайте */}
+                                    {data.wordsSiteUrl ? <a href={`${data.wordsSiteUrl}/`} target="_blank" rel="noopener"
+                                                            title="Словари (в новой вкладке)"
+                                                            className="material-icons settings-button words-site-link">library_books</a> : ""}
                                     {(isHost && hasPlayers && (data.phase === 0 || this.gameIsOver)) ?
                                         (<i onClick={() => this.handleClickRestart()}
                                             className="material-icons start-game settings-button">sync</i>) : ""}
@@ -1188,198 +913,6 @@ class Game extends React.Component {
                                 </div>
                                 <i className="material-icons">settings</i>
                             </div>
-                            {data.wordReportData ? (<div className="word-report-modal">
-                                <div className="word-report-modal-content">
-                                    <div className="word-report-title">Words moderation
-                                        <span
-                                            className="settings-button no-meta-toggle"
-                                            onClick={() => this.handleToggleReportNoMeta()}>
-                                            {data.wordReportData.noMeta ? "Режим: no meta" : "Режим: обычный"}
-                                        </span>
-                                        <div className="word-report-modal-stats">
-                                            Total<span
-                                            className="word-report-stat-num">{data.wordReportData.total}</span>
-                                            Processed<span
-                                            className="word-report-stat-num">{data.wordReportData.processed}</span>
-                                            Approved<span
-                                            className="word-report-stat-num">{data.wordReportData.approved}</span>
-                                            New<span
-                                            className="word-report-stat-num">{data.wordReportData.new}</span>
-                                        </div>
-                                        <div className="word-report-modal-close"
-                                             onClick={() => this.handleClickCloseReports()}>✕
-                                        </div>
-                                    </div>
-                                    <div className="word-report-list">{
-                                        data.wordReportData.words.length ? (<div>
-                                                {data.wordReportData.words.map((it, index) => (
-                                                    <div className={cs("word-report-item", {
-                                                        unprocessed: !it.processed
-                                                    })}>
-                                                        <div
-                                                            className="word-report-item-name">{it.playerName}
-                                                            <i className="material-icons remove-user-reports"
-                                                               onClick={() => this.removeUserReports(it.user, it.playerName)}>delete_forever</i>
-                                                        </div>
-                                                        <div
-                                                            className="word-report-item-word">{!it.custom
-                                                            ? ((!it.newWord || it.wordList?.length === 1)
-                                                                ?
-                                                                <span>{it.word || it.wordList[0]}{it.history && it.history.length ?
-                                                                    <span> <i onClick={() => this.toggleWordHistory(it)}
-                                                                              className="material-icons history-button">
-                                                                    {!it.wordHistory ? "history" : "close"}
-                                                                </i>
-                                                                </span> : ""}</span>
-                                                                : (<div className="word-report-item-word-list">
-                                                                    {it.wordList.map((word) => (<div>{word}</div>))}
-                                                                </div>))
-                                                            : (
-                                                                <span>{it.packName}&nbsp;
-                                                                    {it.exists ?
-                                                                        <i className="material-icons duplicate-warning"
-                                                                           title="С таким именем уже есть пак">error</i> : ""}
-                                                                    {!(it.processed && !it.approved)
-                                                                        ? (<span
-                                                                            onClick={() => !it.loading && this.handleClickShowPack(index)}
-                                                                            className={cs({"custom-view-link": !it.loading})}>
-                                                                        ({it.loading ? "Loading" : (it.wordList ? "Hide" : "Show")})</span>)
-                                                                        : ""}
-                                                                    {it.wordList
-                                                                        ? (<div className="word-report-item-word-list">
-                                                                            {it.wordList.map((word) => (<div>{word}</div>))}
-                                                                        </div>)
-                                                                        : ""}</span>)}</div>
-                                                        <div
-                                                            className="word-report-item-transfer">
-                                                            {!it.newWord && !it.custom ? ["", "Easy", "Normal", "Hard", "Insane", "No meta"][it.currentLevel] : "New"} → {
-                                                            !it.custom ?
-                                                                <span
-                                                                    className={cs({"word-report-item-target": !data.wordReportData.noMeta})}
-                                                                    style={{cursor: data.wordReportData.noMeta ? 'default' : 'pointer'}}
-                                                                    onClick={() => this.toggleWordReportChangeTargetDifficulty(index)}>
-                                                                {["Removed", "Easy", "Normal", "Hard", "Insane", "No meta"][it.level]}
-                                                            </span> : "Custom"}
-                                                        </div>
-                                                        <div
-                                                            className="word-report-item-status">
-                                                            {it.processed ? (it.approved ? (
-                                                                <span className="approved">Approved</span>) : (
-                                                                <span className="denied">Denied</span>)) : (
-                                                                <div className="word-report-approve-controls">
-                                                                    <input id={`word-report-approve-no-${index}`}
-                                                                           type="checkbox"
-                                                                           checked={it.approved === false}
-                                                                           onChange={() => this.handleWordReportApprove(index, false)}/>
-                                                                    <label htmlFor={`word-report-approve-no-${index}`}
-                                                                           className="word-report-approve no">✖</label>
-                                                                    <input id={`word-report-approve-yes-${index}`}
-                                                                           type="checkbox" checked={it.approved}
-                                                                           onChange={() => this.handleWordReportApprove(index, true)}/>
-                                                                    <label htmlFor={`word-report-approve-yes-${index}`}
-                                                                           className="word-report-approve yes">✔</label>
-                                                                </div>)}
-                                                        </div>
-                                                        {it.wordHistory ? <div className="word-history">
-                                                            {it.wordHistory.map((it) => <div className="word-report-item">
-                                                                <div className="word-report-item-name">{it.playerName}</div>
-                                                                <div className="word-report-item-transfer">
-                                                                    {!it.newWord && !it.custom ? ["", "Easy", "Normal", "Hard", "Insane", "No meta"][it.currentLevel] : "New"} → {
-                                                                    !it.custom ? ["Removed", "Easy", "Normal", "Hard", "Insane", "No meta"][it.level] : "Custom"}
-                                                                </div>
-                                                                <div className="word-report-item-status">
-                                                                    {it.approved ? (
-                                                                        <span className="approved">Approved</span>) : (
-                                                                        <span className="denied">Denied</span>)}
-                                                                </div>
-                                                            </div>)}
-                                                        </div> : ""}
-                                                    </div>))}{(data.wordReportData.viewTotal > data.wordReportData.words.length) ? (
-                                                <div className="word-report-show-all"
-                                                     onClick={() => this.handleClickShowMoreReports()}>Show
-                                                    more</div>) : ""}
-                                            </div>)
-                                            : (<div className="word-report-no-data">No words reported yet</div>)
-                                    }</div>
-                                    <div className="word-report-manage-buttons">
-                                    <span className="word-report-allow-report"
-                                          onClick={() => this.handleClickAllowReport()}><i
-                                        className="material-icons pin-notification-button">{parseInt(localStorage.aliasAllowReport)
-                                        ? "check_box" : "check_box_outline_blank"}</i> Разрешить
-                                        репорты и добавление
-                                    </span>
-                                        {!data.wordReportData.noMeta ? (
-                                            <i className="material-icons settings-button moder-report-button"
-                                               title="Создать репорт на перенос"
-                                               onClick={() => this.handleCustomModerReport("edit")}>edit</i>
-                                        ) : null}
-                                        <i className="material-icons settings-button moder-report-button"
-                                           title={data.wordReportData.noMeta ? "Создать репорт на удаление (no meta)" : "Создать репорт на удаление"}
-                                           onClick={() => this.handleCustomModerReport("remove")}>delete</i>
-                                        <input className="word-moder-key" id="word-moder-key" placeholder="Moder key"
-                                               type="password"/>
-                                        <div
-                                            className={cs("button", "word-report-save-button", {inactive: data.wordReportSent})}
-                                            onClick={() => this.handleClickSubmitReports()}>Submit
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>) : ""}
-                            {data.wordAddCount != null ? (<div className="word-report-modal">
-                                <div className="word-report-modal-content add">
-                                    <div className="word-report-title">Add new words
-                                        <div className="word-report-modal-close"
-                                             onClick={() => this.handleClickCloseWordAdd()}>✕
-                                        </div>
-                                    </div>
-                                    <input
-                                        style={{display: data.wordAddLevel === "custom" ? "block" : "none"}}
-                                        className="word-add-pack-name"
-                                        maxLength="40"
-                                        id="word-add-pack-name"
-                                        placeholder="Pack name"
-                                    />
-                                    <textarea
-                                        id="word-add-area"
-                                        onChange={((event) => this.handleWordAddChange(event.target.value))}
-                                        className="word-add-textarea"/>
-                                    <div className="word-report-manage-buttons">
-                                        <div
-                                            className="word-add-level-select">
-                                        <span
-                                            onClick={() => this.handleWordAddLevel(1)}
-                                            className={cs("settings-button", {"level-selected": data.wordAddLevel === 1})}>Easy</span>
-                                            <span
-                                                onClick={() => this.handleWordAddLevel(2)}
-                                                className={cs("settings-button", {"level-selected": data.wordAddLevel === 2})}>Normal</span>
-                                            <span
-                                                onClick={() => this.handleWordAddLevel(3)}
-                                                className={cs("settings-button", {"level-selected": data.wordAddLevel === 3})}>Hard</span>
-                                            <span
-                                                onClick={() => this.handleWordAddLevel(4)}
-                                                className={cs("settings-button", {"level-selected": data.wordAddLevel === 4})}>Insane</span>
-                                            <span
-                                                onClick={() => this.handleWordAddLevel(5)}
-                                                className={cs("settings-button", {"level-selected": data.wordAddLevel === 5})}>No&nbsp;meta</span>
-                                            <span
-                                                onClick={() => this.handleWordAddLevel("custom")}
-                                                className={cs("settings-button", {"level-selected": data.wordAddLevel === "custom"})}>Custom</span>
-                                        </div>
-                                        <div
-                                            className={cs("word-add-count", {
-                                                overflow: data.wordAddCount > (data.wordAddLevel === "custom" ? data.customWordsLimit : 50)
-                                            })}>{data.wordAddCount}/{data.wordAddLevel === "custom" ? data.customWordsLimit : 50}
-                                        </div>
-                                        <div
-                                            className={cs("word-report-save-button", "button", {
-                                                inactive:
-                                                    !(data.wordAddCount > 0 && data.wordAddCount <= (data.wordAddLevel === "custom" ? data.customWordsLimit : 50))
-                                            })}
-                                            onClick={() => this.handleClickSubmitNewWords()}>Submit
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>) : ""}
                             {data.rankedModalActive ? (<div className="ranked-modal">
                                 <div className="ranked-modal-content">
                                     <div className="ranked-title">
@@ -1438,62 +971,6 @@ class Game extends React.Component {
                                 </div>
                             </div>) : ""}
                             <WordPackSelector data={data} app={this} available={settingsMode}/>
-                            <div id="snackbar" className={cs({pinned: this.state.notificationPinned})}>
-                                {data.wordReportNotify ? (<div>
-                                    {data.wordReportNotify.approved.length ? (<div>
-                                        Word reports approved
-                                        <i onClick={() => this.toggleNotificationPinned()}
-                                           className="material-icons pin-notification-button">attach_file</i>
-                                        <div className="word-report-notify-list">
-                                            {data.wordReportNotify.approved.map((it) => (<div
-                                                className="word-report-notify-item">
-                                                {it.word} <span className="word-report-notify-transfer">
-                                        ({["", "Easy", "Normal", "Hard", "Insane", "No meta"][it.currentLevel]} → {["Removed", "Easy", "Normal", "Hard", "Insane", "No meta"][it.level]})
-                                    </span></div>))}
-                                        </div>
-                                    </div>) : ""}
-                                    {data.wordReportNotify.denied.length ? (<div>
-                                        {data.wordReportNotify.approved.length ? "And " : ""} {data.wordReportNotify.denied.length}
-                                        {data.wordReportNotify.approved.length ? "" : " word"} report{data.wordReportNotify.denied.length > 1 ? "s" : ""} denied
-                                    </div>) : ""}
-                                    {data.wordReportNotify.added ? (<div>
-                                        {data.wordReportNotify.approved.length || data.wordReportNotify.denied.length ? "Also " : ""}{data.wordReportNotify.added} new
-                                        word{data.wordReportNotify.added > 1 ? "s" : ""} added
-                                    </div>) : ""}
-                                    {data.wordReportNotify.addDenied ? (<div>
-                                        {data.wordReportNotify.added
-                                        || data.wordReportNotify.approved.length
-                                        || data.wordReportNotify.denied.length ? "Also " : ""}{data.wordReportNotify.addDenied} new
-                                        word{data.wordReportNotify.addDenied > 1 ? "s" : ""} declined
-                                    </div>) : ""}
-                                    {data.wordReportNotify.deleted.length ? (<div>
-                                        {data.wordReportNotify.added
-                                        || data.wordReportNotify.approved.length
-                                        || data.wordReportNotify.denied.length
-                                        || data.wordReportNotify.addDenied ? "Also " : ""}
-                                        {data.wordReportNotify.deleted.length} word{data.wordReportNotify.deleted.length > 1 ? "s" : ""} deleted
-                                    </div>) : ""}
-                                    {data.wordReportNotify.packsAdded ? (<div>
-                                        {data.wordReportNotify.added
-                                        || data.wordReportNotify.approved.length
-                                        || data.wordReportNotify.denied.length
-                                        || data.wordReportNotify.addDenied
-                                        || data.wordReportNotify.deleted.length ? "Also " : ""}
-                                        {data.wordReportNotify.packsAdded} custom words
-                                        pack{data.wordReportNotify.packsAdded > 1 ? "s" : ""} added
-                                    </div>) : ""}
-                                    {data.wordReportNotify.packsDenied ? (<div>
-                                        {data.wordReportNotify.added
-                                        || data.wordReportNotify.approved.length
-                                        || data.wordReportNotify.denied.length
-                                        || data.wordReportNotify.addDenied
-                                        || data.wordReportNotify.deleted.length
-                                        || data.wordReportNotify.packsAdded ? "Also " : ""}
-                                        {data.wordReportNotify.packsDenied} custom words
-                                        pack{data.wordReportNotify.packsDenied > 1 ? "s" : ""} denied
-                                    </div>) : ""}
-                                </div>) : ""}
-                            </div>
                         </div>
                     </div>
                 );
