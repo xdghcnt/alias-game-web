@@ -101,10 +101,9 @@ class Words extends React.Component {
             <div className={cs("words", data.phase === 1 ? " counting" : "")}>
                 {data.currentWords && ((!(data.activeWord && data.phase === 2) ? data.currentWords : data.currentWords.concat([{
                     points: 1,
-                    word: data.activeWord,
-                    reported: data.activeWordReported
+                    word: data.activeWord
                 }])).map((word, index) => (
-                    <div className={cs("word", {reported: word.reported})}
+                    <div className="word"
                          onTouchStart={(e) => e.target.focus()}
                     >
                         {game.isMobile ? <div className="points-button remove-points" onClick={() =>
@@ -116,50 +115,8 @@ class Words extends React.Component {
                             onChange={evt => game.handleChangeWordPoints(index, evt.target.valueAsNumber)}
                         />
 
-                        {(data.level !== 0 && (data.activeWord !== word.word || word.reported)) ? (
-                            <div className="report-word-menu"
-                                 onClick={() => data.sortMode && game.handleClickReportWordLevel(word.word, 0)}
-                                 onTouchStart={(e) => e.target.focus()}>
-                                {!word.reported ? (<div className="report-word-list">
-                                    {data.level !== 5 && !data.rankedNoMeta ? (<>
-                                        {data.level !== 1 ? (<div
-                                            className="settings-button"
-                                            onClick={() => game.handleClickReportWordLevel(word.word, 1)}><i
-                                            className="material-icons">pets</i> Easy ←
-                                        </div>) : ""}
-                                        {(data.level !== 2 && data.level !== "ranked") ? (<div
-                                            className="settings-button"
-                                            onClick={() => game.handleClickReportWordLevel(word.word, 2)}><i
-                                            className="material-icons">child_friendly</i> Normal ←
-                                        </div>) : ""}
-                                        {data.level !== 3 ? (<div
-                                            className="settings-button"
-                                            onClick={() => game.handleClickReportWordLevel(word.word, 3)}><i
-                                            className="material-icons">school</i> Hard ←
-                                        </div>) : ""}
-                                        {data.level !== 4 ? (<div
-                                            className="settings-button"
-                                            onClick={() => game.handleClickReportWordLevel(word.word, 4)}><i
-                                            className="material-icons">whatshot</i> Insane ←
-                                        </div>) : ""}
-                                    </>) : ""}
-                                    <div
-                                        className="settings-button"
-                                        onClick={() => game.handleClickReportWordLevel(word.word, 0)}><i
-                                        className="material-icons">delete_forever</i> Remove ←
-                                    </div>
-                                </div>) : ""}
-                                {data.sortMode
-                                    ? <i className="material-icons"
-                                         title={!word.reported ? "Remove word" : "Removed"}>
-                                        cancel
-                                    </i>
-                                    : <i className="material-icons"
-                                         title={!word.reported ? "Report word" : "Reported"}>
-                                        report_problem
-                                    </i>}
-
-                            </div>) : ""}
+                        {word.id ? <WordPageLink data={data} wordId={word.id} section="alias"
+                                                 className="word-page-menu"/> : ""}
                         {game.isMobile ? <div className="points-button add-points" onClick={() =>
                             game.handleAddWordPoints(index)}>+</div> : ""}
                     </div>

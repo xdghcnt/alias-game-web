@@ -559,67 +559,24 @@ body.dark-theme {
     color: #787878;
 }
 
-.report-word-menu {
+/* ссылка на страницу слова в words-manager — на месте прежнего меню репорта */
+.word-page-menu {
     user-select: none;
     position: absolute;
     left: 0;
     top: 0;
-    display: none;
-}
-
-.word:hover .report-word-menu, .word:focus .report-word-menu {
-    display: block;
-}
-
-.word.reported .report-word-menu {
-    display: block;
-}
-
-.report-word-menu i {
-    font-size: 17px;
-    vertical-align: text-bottom;
-}
-
-.report-word-menu > i {
     padding: 2px;
-    opacity: 0.6;
     margin-top: 9px;
     margin-left: 3px;
-}
-
-.report-word-menu:hover > i, .report-word-menu:focus > i {
-    opacity: 1;
-}
-
-.word.reported .report-word-menu > i {
-    color: #d43c3c;
-    opacity: 1;
-}
-
-.report-word-list {
     display: none;
-    font-size: 12px;
-    position: absolute;
-    right: 17px;
-    width: 75px;
-    background: white;
-    box-shadow: -2px 0 2px rgba(0, 0, 0, 0.4);
-    padding: 2px;
-    padding-right: 4px;
-    text-align: right;
 }
 
-.dark-theme .report-word-list {
-    background: #40403f;
+.word:hover .word-page-menu, .word:focus .word-page-menu {
+    display: inline-flex;
 }
 
-.report-word-menu:hover .report-word-list, .report-word-menu:focus .report-word-list {
-    display: block;
-}
-
-.sort-mode .word.reported .report-word-menu > i {
-    color: #9ccc65;
-    opacity: 1;
+.word-page-menu .material-icons {
+    font-size: 17px;
 }
 
 .popup_modals .modal_buttons .btn.btn_sdry {
