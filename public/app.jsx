@@ -1151,7 +1151,7 @@ class Game extends React.Component {
                                                     "level-selected": this.state.level === 0,
                                                     "has-pack-name": this.state.packName
                                                 })}
-                                                title={this.state.packName || "Выбор пака"}
+                                                title={this.state.packName || "Тематические паки"}
                                                 onClick={() => this.handleClickOpenCustom()}>
                                                 <i
                                                     className="material-icons">style</i>Тематический{this.state.packName
