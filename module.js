@@ -1111,6 +1111,7 @@ function init(wsServer, path, moderKey, turikAdmins, sortMode) {
                                 gameEntryIndex: this.state.gameEntryIndex || 0,
                             };
                             this.fillHand();
+                            this.reportPackPlayers(Object.values(room.teams).flatMap((team) => [...team.players]));
                             startTimer();
                         }
                     }
