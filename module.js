@@ -24,14 +24,6 @@ function init(wsServer, path, moderKey, turikAdmins) {
     })();
     let rankedGames = [];
 
-    let existingPacks = new Set();
-    const updateExistingPacks = () => {
-        fs.readdir(`${appDir}/custom`, (err, files) => {
-            if (!err && files) {
-                existingPacks = new Set(files.filter(f => f.endsWith('.json')).map(f => f.replace('.json', '')));
-            }
-        });
-    };
     const rankedUsers = JSON.parse(fs.readFileSync(`${appDir}/auth-users.json`));
 
     /* Слова приходят из words-manager (words-manager/DOMAIN.md, «API для игр»):
@@ -56,16 +48,10 @@ function init(wsServer, path, moderKey, turikAdmins) {
             : {dictionary: "ALIAS", ratio: [1, 2, 3, 4].map((it) => it === level ? 1 : 0)};
     let wordsApiRetryAt = 0;
 
-    updateExistingPacks();
 
     fs.readFile(`${appDir}/ranked-games.txt`, {encoding: "utf-8"}, (err, data) => {
         if (data)
             data.split("\n").forEach((row) => row && rankedGames.push(JSON.parse(row)));
-    });
-
-    fs.mkdir(`${appDir}/custom`, () => {
-        fs.mkdir(`${appDir}/custom/new`, () => {
-        });
     });
 
     registry.handleAppPage(path, `${__dirname}/public/app.html`);
@@ -305,10 +291,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
 
                Список слов заряжаем тут же — иначе первый вошедший получил бы словарь
                по умолчанию, и уровень сбросился бы на второй (см. userJoin) */
-            /* Имя разбираем как есть, не приводя к нижнему регистру: последней
-               частью в нём может стоять название пака, а оно — имя файла, и
-               регистр в нём настоящий. Регистр самих частей режима нам не важен,
-               их и сверяем без учёта регистра */
+            /* Регистр частей режима нам не важен — сверяем без учёта регистра */
             const турик = /^turik-(?:(solo|team-chain|swiss|biathlon)-(easy|normal|hard|nometa)-([^-]+)(?:-(.+))?)?/i
                 .exec(String(room.roomId || ""));
             if (турик) {
@@ -332,34 +315,19 @@ function init(wsServer, path, moderKey, turikAdmins) {
                    тайбрейка. Ставим заведомо недостижимую */
                 if (командный)
                     room.goal = 999;
-                /* Пак приезжает последней частью имени: передать его иначе нечем
-                   — комнату создаёт первый вошедший, и поставить пак успел бы
-                   только он. Имя из адресной строки приходит закодированным,
-                   поэтому раскодируем; берём только пак, который у нас правда
-                   есть, — имя файла из чужих рук в путь пускать нельзя */
-                if (турик[4]) {
-                    let имяПака = турик[4];
-                    try {
-                        имяПака = decodeURIComponent(имяПака);
-                    } catch (e) {
-                        /* имя пришло битым — играем на обычном словаре */
-                    }
-                    if (existingPacks.has(имяПака))
-                        fs.readFile(`${appDir}/custom/${имяПака}.json`, "utf8", (err, str) => {
-                            if (!str) return;
-                            const data = JSON.parse(str);
-                            this.resetWordSource();
-                            this.state.roomWordsList = shuffleArray(data.wordList);
-                            room.wordIndex = 0;
-                            room.wordsEnded = false;
-                            room.level = 0;
-                            room.packName = имяПака;
-                            /* Файл читается асинхронно, и первый игрок может
-                               успеть войти раньше: разошлём состояние ещё раз,
-                               иначе у него в комнате не будет видно пака */
-                            update();
-                        });
-                }
+                /* Пак приезжает последней частью имени, своим id в words-manager:
+                   передать его иначе нечем — комнату создаёт первый вошедший, и
+                   поставить пак успел бы только он. Старые ссылки с названием
+                   пака (архив туриков) играют на словаре уровня */
+                if (турик[4] && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(турик[4]))
+                    this.loadWordPack(турик[4]).then((pack) => {
+                        this.setPack(pack);
+                        /* пак грузится асинхронно, и первый игрок может успеть
+                           войти раньше: разошлём состояние ещё раз */
+                        update();
+                    }, () => {
+                        /* пак недоступен — играем на словаре уровня */
+                    });
             }
             this.lastInteraction = new Date();
             this.wordSkippedCoolDown = false;
