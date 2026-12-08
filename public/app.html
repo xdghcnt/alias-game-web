@@ -9,6 +9,14 @@
     <link rel="stylesheet" href="/alias/style.css?%startTime%"/>
 </head>
 <body>
+<script>
+    /* тема — до загрузки игры, иначе экран загрузки вспыхивает белым; тёмная
+       по умолчанию, светлая — если выбрана (как isDarkTheme в app.jsx) */
+    try {
+        if (localStorage.darkThemeAlias !== "0") document.body.classList.add("dark-theme");
+    } catch (e) {
+    }
+</script>
 <div id="root"></div>
 <script type="text/babel" src="/alias/app.jsx?%startTime%" data-presets="es2015,react"></script>
 <div id="recaptcha-container"></div>

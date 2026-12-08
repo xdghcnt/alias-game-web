@@ -92,6 +92,9 @@ class Timer extends React.Component {
     }
 }
 
+/* Тёмная тема по умолчанию: светлая — только если её выбрали («0») */
+const isDarkTheme = () => localStorage.darkThemeAlias !== "0";
+
 class Words extends React.Component {
     render() {
         const
@@ -218,7 +221,8 @@ class Game extends React.Component {
         this.gameName = "alias";
         CommonRoom.roomInit(this);
         const initArgs = CommonRoom.roomInit(this);
-        if (parseInt(localStorage.darkThemeAlias))
+        /* класс ставит ещё app.html, до загрузки — без белой вспышки */
+        if (isDarkTheme())
             document.body.classList.add("dark-theme");
         this.socket.on("state", (state) => {
             let initDrawMode, needScroll;
@@ -344,7 +348,7 @@ class Game extends React.Component {
 
     initDrawMode() {
         this.sketcher = new Sketcher(document.getElementById("draw-pane"), this.socket, this.state);
-        this.sketcher.setInvert(!!parseInt(localStorage.darkThemeAlias));
+        this.sketcher.setInvert(isDarkTheme());
         if (this.state.currentPlayer === this.state.userId)
             this.sketcher.setActive(true);
     }
@@ -447,15 +451,15 @@ class Game extends React.Component {
     }
 
     handleToggleTheme() {
-        localStorage.darkThemeAlias = !parseInt(localStorage.darkThemeAlias) ? 1 : 0;
-        if (parseInt(localStorage.darkThemeAlias) && !this.toggleThemeSent && this.state.authUsers[this.state.userId]) {
+        localStorage.darkThemeAlias = isDarkTheme() ? 0 : 1;
+        if (isDarkTheme() && !this.toggleThemeSent && this.state.authUsers[this.state.userId]) {
             this.socket.emit('toggle-theme');
             this.toggleThemeSent = true;
         }
         document.body.classList.toggle("dark-theme");
         this.setState(Object.assign({}, this.state));
         if (this.sketcher)
-            this.sketcher.setInvert(!!parseInt(localStorage.darkThemeAlias));
+            this.sketcher.setInvert(isDarkTheme());
     }
 
     handleClickStop() {
@@ -903,7 +907,7 @@ class Game extends React.Component {
                                         }</i>)) : ""}
                                     <i onClick={() => this.handleClickChangeName()}
                                        className="toggle-theme material-icons settings-button">edit</i>
-                                    {!parseInt(localStorage.darkThemeAlias)
+                                    {!isDarkTheme()
                                         ? (<i onClick={() => this.handleToggleTheme()}
                                               className="toggle-theme material-icons settings-button">brightness_2</i>)
                                         : (<i onClick={() => this.handleToggleTheme()}
