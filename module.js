@@ -249,9 +249,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 turikLiveScore: false,
                 turikStageRounds: 4,
                 packName: null,
-                /* id пака words-manager; у пака турика по имени — нет */
+                /* id пака words-manager */
                 packId: null,
-                customWordsLimit: registry.config.customWordsLimit,
                 managedVoice: true,
                 rankedUsers: {},
                 ranked: false,
@@ -1193,9 +1192,6 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         send(room.onlinePlayers, "draw-clear");
                     }
                 },
-                /* "view-words-pack" и "words-pack-list" живут в движке
-                   (ws-server-engine/room.js) — здесь лежали их дословные копии,
-                   которые перекрывали движковые через spread eventHandlers. */
                 /* Пак из words-manager по id (WordPackSelector в движке);
                    ручного списка в комнате больше нет — веха 11 words-manager */
                 "setup-words-preset": async (user, packId) => {
