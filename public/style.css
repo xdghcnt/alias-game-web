@@ -969,9 +969,3 @@ a {
 .level-hint:hover::after {
     display: block;
 }
-
-/* ссылки на words-manager в ряду кнопок — как иконки, не как ссылки */
-.side-buttons .words-site-link {
-    color: inherit;
-    text-decoration: none;
-}

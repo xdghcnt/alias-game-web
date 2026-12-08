@@ -890,9 +890,7 @@ class Game extends React.Component {
                                         <i onClick={() => this.socket.emit("set-room-mode", false)}
                                            className="material-icons exit settings-button">store</i> : ""}
                                     {/* вместо модерации в игре — words-manager на сайте */}
-                                    {data.wordsSiteUrl ? <a href={`${data.wordsSiteUrl}/?section=alias`} target="_blank" rel="noopener"
-                                                            title="Словари (в новой вкладке)"
-                                                            className="material-icons settings-button words-site-link">library_books</a> : ""}
+                                    <WordsSiteLink data={data} section="alias"/>
                                     {(isHost && hasPlayers && (data.phase === 0 || this.gameIsOver)) ?
                                         (<i onClick={() => this.handleClickRestart()}
                                             className="material-icons start-game settings-button">sync</i>) : ""}
