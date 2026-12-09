@@ -118,8 +118,9 @@ class Words extends React.Component {
                             onChange={evt => game.handleChangeWordPoints(index, evt.target.valueAsNumber)}
                         />
 
-                        {word.id ? <WordPageLink data={data} wordId={word.id} section="alias"
-                                                 className="word-page-menu"/> : ""}
+                        {word.id || word.fallback ? <WordPageLink data={data} wordId={word.id}
+                                                                  fallback={word.fallback} section="alias"
+                                                                  className="word-page-menu"/> : ""}
                         {game.isMobile ? <div className="points-button add-points" onClick={() =>
                             game.handleAddWordPoints(index)}>+</div> : ""}
                     </div>

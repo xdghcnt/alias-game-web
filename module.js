@@ -537,13 +537,17 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         room.currentWords.push({
                             points: 1,
                             word: this.state.activeWord,
-                            id: this.state.activeWordId
+                            id: this.state.activeWordId,
+                            /* из вшитого словаря: words-manager не ответил — фронт
+                               показывает серую ссылку с объяснением */
+                            fallback: this.state.activeWordFallback || undefined
                         });
                         recordWordTime();
                     }
                     send(room.onlinePlayers, "active-word", null);
                     this.state.activeWord = undefined;
                     this.state.activeWordId = null;
+                    this.state.activeWordFallback = false;
                     /* запас к следующему раунду — пока идёт подсчёт */
                     this.fillHand();
                     calcWordPoints();
@@ -1021,12 +1025,14 @@ function init(wsServer, path, moderKey, turikAdmins) {
                                     room.currentWords.push({
                                         points: 1,
                                         word: this.state.activeWord,
-                                        id: this.state.activeWordId
+                                        id: this.state.activeWordId,
+                                        fallback: this.state.activeWordFallback || undefined
                                     });
                                     recordWordTime();
                                 }
                                 this.state.activeWord = nextWord.text;
                                 this.state.activeWordId = nextWord.id;
+                                this.state.activeWordFallback = !!nextWord.fallback;
                                 if (this.state.round && this.state.round.lastWordTime == null)
                                     this.state.round.lastWordTime = Date.now();
                                 send(room.currentPlayer, "active-word", {
@@ -1300,7 +1306,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     state.fallbackList = shuffleArray([...fallbackWords[room.level]]);
                     state.fallbackIndex = 0;
                 }
-                word = {id: null, text: state.fallbackList[state.fallbackIndex++]};
+                word = {id: null, text: state.fallbackList[state.fallbackIndex++], fallback: true};
             }
             if (state.hand.length < HAND_MIN / 2)
                 this.fillHand();
@@ -1325,6 +1331,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 state: {
                     activeWord: this.state.activeWord,
                     activeWordId: this.state.activeWordId,
+                    activeWordFallback: this.state.activeWordFallback,
                     /* id сыгранных — чтобы после рестарта не пошли по
                        второму кругу; руку и вшитый список собираем заново */
                     played: this.state.played,
