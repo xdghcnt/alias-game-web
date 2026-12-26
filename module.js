@@ -48,11 +48,49 @@ function init(wsServer, path, moderKey, turikAdmins) {
             : {dictionary: "ALIAS", ratio: [1, 2, 3, 4].map((it) => it === level ? 1 : 0)};
     let wordsApiRetryAt = 0;
 
+    /* Кастом-турик: настройки комнаты (режим, время, словарь) отдаёт
+       турик-менеджер по её имени, см. applyTurikSettings */
+    const
+        turikUrl = registry.config.turikUrl || "http://127.0.0.1:3010/turik",
+        turikLevels = {easy: 1, normal: 2, hard: 3, nometa: 5},
+        turikModes = ["classic", "crowd", "bonus-time", "letters", "shared-timer", "two-timers"],
+        BONUS_TIME = 3000,
+        LETTER_PRICE = 0.1,
+        /* two-timers: пропуск стоит времени, как в Contest */
+        SKIP_PRICE = 3000,
+        /* Салюты: сколько на человека за турик и пауза между ними в комнате */
+        SALUTES = 3,
+        SALUTE_PAUSE = 3000,
+        /* очки бывают дробными: без округления 0.1 + 0.2 вылезает хвостом */
+        roundScore = (value) => Math.round(value * 10) / 10,
+        parseScore = (value) => roundScore(parseFloat(String(value).replace(",", ".")));
+
 
     fs.readFile(`${appDir}/ranked-games.txt`, {encoding: "utf-8"}, (err, data) => {
         if (data)
             data.split("\n").forEach((row) => row && rankedGames.push(JSON.parse(row)));
     });
+
+    /* Кто сколько салютов потратил: {метка турика: {человек: сколько}}. Комнат в
+       турике много, а запас один, поэтому счёт общий и переживает рестарт.
+       Салют анонимный: наружу это не отдаём никому */
+    const salutesFile = `${appDir}/turik-salutes.json`;
+    let salutesSpent = {};
+    try {
+        salutesSpent = JSON.parse(fs.readFileSync(salutesFile)) || {};
+    } catch (e) {
+        /* файла ещё нет */
+    }
+    const spendSalute = (tag, person) => {
+        const spent = salutesSpent[tag] || {};
+        /* прошлые турики не копим; текущий — всегда последний */
+        delete salutesSpent[tag];
+        salutesSpent = Object.fromEntries([...Object.entries(salutesSpent).slice(-4), [tag, spent]]);
+        spent[person] = (spent[person] || 0) + 1;
+        fs.writeFile(salutesFile, JSON.stringify(salutesSpent), (error) => {
+            if (error) registry.log(`alias салюты: ${error.message}`);
+        });
+    };
 
     registry.handleAppPage(path, `${__dirname}/public/app.html`);
     registry.handleAppPage(`${path}/ranked`, `${__dirname}/public/ranked.html`);
@@ -84,6 +122,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                Снаружи по этому видно, что счёт прямо сейчас может поехать */
             phase: room.phase,
             online: room.onlinePlayers ? room.onlinePlayers.size : 0,
+            /* кастом-турик: сколько салютов пришлось на объяснения каждого */
+            salutes: roomState.state.salutes,
         };
 
         if (!room.soloMode) {
@@ -92,7 +132,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 players: [...room.teams[teamId].players].map(authIdOf).filter(Boolean),
                 /* живой счёт: он решает, кто выиграл матч, в том числе после
                    добавочных раундов на тайбрейк */
-                score: room.teams[teamId].score + (room.teams[teamId].wordPoints || 0),
+                score: roundScore(room.teams[teamId].score + (room.teams[teamId].wordPoints || 0)),
                 /* счёт на момент, когда четвёртый раунд закрыт. Пока его нет,
                    живой счёт и есть счёт этапа */
                 stageScore: room.teamStageScores?.[teamId] ?? null,
@@ -109,7 +149,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
             const authId = authIdOf(user);
             if (authId)
                 scores[authId] =
-                    (room.playerScores?.[user] || 0) + (room.playerWordPoints?.[user] || 0);
+                    roundScore((room.playerScores?.[user] || 0) + (room.playerWordPoints?.[user] || 0));
         });
 
         res.send({
@@ -260,6 +300,18 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 /* комната турика: имя начинается на turik-. Клиенту это нужно,
                    чтобы убирать то, что мешает организатору вести игру */
                 turik: false,
+                /* Кастом-турик. turikSettings: loading — ждём менеджера, error —
+                   не ответил, ready — применены. Пока не ready, игру не начать:
+                   молча сыграть обычный алиас хуже, чем подождать */
+                turikSettings: null,
+                turikError: null,
+                turikTitle: null,
+                turikMode: null,
+                /* режим letters: открытые буквы текущего слова */
+                letters: null,
+                /* режим two-timers: остаток времени команд и у кого он вышел */
+                clocks: null,
+                clockLoser: null,
                 mode: 'team'
             };
             this.room = room;
@@ -293,7 +345,16 @@ function init(wsServer, path, moderKey, turikAdmins) {
             /* Регистр частей режима нам не важен — сверяем без учёта регистра */
             const турик = /^turik-(?:(solo|team-chain|swiss|biathlon)-(easy|normal|hard|nometa)-([^-]+)(?:-(.+))?)?/i
                 .exec(String(room.roomId || ""));
-            if (турик) {
+            this.turikCustom = /^turik-custom-/i.test(String(room.roomId || ""));
+            /* метка турика из имени комнаты: turik-custom-<метка>-<игра> */
+            this.turikTag = this.turikCustom ? String(room.roomId).split("-")[2] : null;
+            if (this.turikCustom) {
+                room.turik = true;
+                room.goal = 999;
+                room.turikLiveScore = true;
+                room.turikSettings = "loading";
+                this.state.wordSourceSet = true;
+            } else if (турик) {
                 const формат = (турик[1] || "").toLowerCase();
                 const командный = формат === "team-chain" || формат === "swiss" || формат === "biathlon";
                 room.turik = true;
@@ -384,7 +445,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         if (!room.managedVoice || room.phase === 0 || room.phase === 1)
                             room.userVoice[user] = true;
                         else {
-                            if (!room.soloMode && room.currentTeam && room.teams[room.currentTeam].players.has(user))
+                            if (!room.soloMode && room.currentTeam && roundPlayers().has(user))
                                 room.userVoice[user] = true;
                             else if (room.soloMode && (room.currentPlayer === user || room.currentAssistant === user))
                                 room.userVoice[user] = true;
@@ -423,9 +484,158 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     if (room.currentAssistant === user)
                         room.currentAssistant = null;
                 },
+                isMode = (mode) => room.turikMode === mode,
+                /* За столом сразу обе команды, слово ходит между ними */
+                isSharedRound = () => isMode("shared-timer") || isMode("two-timers"),
+                /* Кто сейчас видит слово */
+                wordViewers = () => isMode("crowd")
+                    ? [...room.teams[room.currentTeam].players].filter((id) => id !== room.currentPlayer)
+                    : [room.currentPlayer],
+                saluteKey = (user) => room.authUsers[user]?._id || `guest-${user}`,
+                /* Салюты — только участникам турика. Списка нет (никто не узнан) — всем */
+                salutesLeft = (user) => {
+                    const participants = this.state.participants || [];
+                    if (!this.turikCustom || room.turikSettings !== "ready"
+                        || participants.length && !participants.includes(room.authUsers[user]?._id))
+                        return null;
+                    return SALUTES - (salutesSpent[this.turikTag]?.[saluteKey(user)] || 0);
+                },
+                sendSalutesLeft = (user) => {
+                    if (this.turikCustom)
+                        send(user, "salutes-left", salutesLeft(user));
+                },
+                /* Чья готовность нужна для старта: с общим таймером играют обе команды */
+                roundPlayers = () => isSharedRound()
+                    ? new Set(Object.values(room.teams).flatMap((team) => [...team.players]))
+                    : room.teams[room.currentTeam].players,
+                /* Может ли человек сказать, что слово угадано */
+                canPressNext = (user) => {
+                    if (isMode("crowd"))
+                        return wordViewers().includes(user) && Date.now() >= (this.pressLockUntil || 0);
+                    if (isSharedRound())
+                        return room.currentPlayer === user && Date.now() >= (this.pressLockUntil || 0);
+                    return !room.deafMode
+                        ? room.currentPlayer === user
+                        : (room.teams[room.currentTeam].players.has(user) && room.currentPlayer !== user)
+                            && !this.wordSkippedCoolDown;
+                },
+                /* Текущее слово уходит в список раунда */
+                pushActiveWord = (extra) => {
+                    const word = {
+                        points: 1,
+                        word: this.state.activeWord,
+                        id: this.state.activeWordId,
+                        /* из вшитого словаря: words-manager не ответил — фронт
+                           показывает серую ссылку с объяснением */
+                        fallback: this.state.activeWordFallback || undefined,
+                        ...extra
+                    };
+                    if (isMode("letters") && room.letters)
+                        word.letters = room.letters.count;
+                    if (isMode("shared-timer")) {
+                        /* Очки — секунды, ушедшие на слово. Считаем по целым
+                           секундам таймера: сумма за раунд сходится с его длиной */
+                        const now = Math.round(Math.max(room.timer || 0, 0) / 1000);
+                        word.points = word.seconds = Math.max(this.state.wordStart - now, 0);
+                        word.team = room.currentTeam;
+                        this.state.wordStart = now;
+                    } else if (isMode("two-timers")) {
+                        /* очко дают за партию, а не за слово */
+                        word.points = 0;
+                        word.team = room.currentTeam;
+                    } else if (word.skipped)
+                        word.points = 0;
+                    room.currentWords.push(word);
+                    recordWordTime();
+                    room.letters = null;
+                },
+                /* Слово ушло к другой команде: её часы пошли, прежние встали */
+                switchClock = (from) => {
+                    if (!isMode("two-timers") || !room.clocks || from === room.currentTeam) return;
+                    room.clocks[from] = room.timer;
+                    room.timer = room.clocks[room.currentTeam];
+                },
+                /* Общий таймер: слово угадано — ход у другой команды, а в этой
+                   дальше объясняет следующий */
+                passSharedTurn = () => {
+                    const from = room.currentTeam, team = room.teams[from], players = [...team.players];
+                    team.currentPlayer = players[(players.indexOf(team.currentPlayer) + 1) % players.length];
+                    rotateTeams();
+                    switchClock(from);
+                    send(room.onlinePlayers, "active-word", null);
+                },
+                /* Следующее слово раунда. skip — слово пропустили, не угадав */
+                nextWord = (skip) => {
+                    /* с добавкой времени потолка нет: ход идёт, пока угадывают */
+                    if (room.currentWords.length > 99 && !isMode("bonus-time") && !isMode("two-timers"))
+                        return endRound();
+                    if (room.currentBet <= room.currentWords.length + 1)
+                        return endRound();
+                    if (skip && isMode("two-timers")) {
+                        room.timer = Math.max(room.timer - SKIP_PRICE, 0);
+                        if (!room.timer) {
+                            endRound();
+                            send(room.onlinePlayers, "timer-end");
+                            return;
+                        }
+                    }
+                    const next = this.drawWord();
+                    if (!next) {
+                        endRound();
+                        room.wordsEnded = true;
+                        return;
+                    }
+                    if (this.state.activeWord) {
+                        pushActiveWord(skip ? {skipped: true} : {});
+                        if (isSharedRound()) {
+                            calcWordPoints();
+                            if (!skip)
+                                passSharedTurn();
+                        }
+                        if (isMode("bonus-time") && !skip)
+                            room.timer += BONUS_TIME;
+                    }
+                    this.state.activeWord = next.text;
+                    this.state.activeWordId = next.id;
+                    this.state.activeWordFallback = !!next.fallback;
+                    if (this.state.round && this.state.round.lastWordTime == null)
+                        this.state.round.lastWordTime = Date.now();
+                    send(wordViewers(), "active-word", {word: this.state.activeWord});
+                    if (room.deafMode) {
+                        this.wordSkippedCoolDown = true;
+                        setTimeout(() => {
+                            this.wordSkippedCoolDown = false;
+                        }, 1000);
+                    }
+                    /* в толпе «Дальше» жмут несколько человек, а с общим таймером
+                       кнопка сразу появляется у соперника */
+                    if (isMode("crowd") || isSharedRound())
+                        this.pressLockUntil = Date.now() + (isMode("crowd") ? 1000 : 500);
+                },
                 calcWordPoints = () => {
+                    if (isMode("two-timers")) {
+                        /* Очко за партию — тем, у кого время осталось. Хост остановил
+                           игру раньше — очка нет ни у кого */
+                        Object.keys(room.teams).forEach((teamId) => {
+                            if (room.teams[teamId].wordPoints !== undefined)
+                                room.teams[teamId].wordPoints =
+                                    room.clockLoser && room.clockLoser !== teamId ? 1 : 0;
+                        });
+                        return;
+                    }
+                    if (isMode("shared-timer")) {
+                        Object.keys(room.teams).forEach((teamId) => {
+                            if (room.teams[teamId].wordPoints !== undefined)
+                                room.teams[teamId].wordPoints = room.currentWords
+                                    .filter((word) => word.team === teamId)
+                                    .reduce((sum, word) => sum + word.points, 0);
+                        });
+                        return;
+                    }
                     let wordPoints = 0;
-                    room.currentWords.forEach(word => wordPoints += word.points);
+                    room.currentWords.forEach(word =>
+                        wordPoints += word.points - (word.letters || 0) * LETTER_PRICE);
+                    wordPoints = roundScore(wordPoints);
                     if (!room.soloMode)
                         Object.keys(room.teams).forEach(teamId => {
                             if (room.teams[teamId].wordPoints !== undefined)
@@ -457,14 +667,15 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         Object.keys(room.teams).forEach(teamId => {
                             const team = room.teams[teamId];
                             if (team.wordPoints !== undefined) {
-                                team.score += team.wordPoints;
+                                team.score = roundScore(team.score + team.wordPoints);
                                 delete team.wordPoints;
                             }
                         });
                     else Object.keys(room.playerWordPoints).forEach(playerId => {
                         if (room.playerWordPoints[playerId] != null) {
                             room.playerScores[playerId] = room.playerScores[playerId] || 0;
-                            room.playerScores[playerId] += room.playerWordPoints[playerId];
+                            room.playerScores[playerId] = roundScore(
+                                room.playerScores[playerId] + room.playerWordPoints[playerId]);
                             delete room.playerWordPoints[playerId];
                         }
                     });
@@ -502,6 +713,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 writeRoundLog = () => {
                     const round = this.state.round;
                     if (!round) return;
+                    /* объясняющих тут несколько, а очки — секунды: статистику слов это испортит */
+                    if (isMode("crowd") || isSharedRound()) return;
                     try {
                         const dictionary = room.level === 5 ? "nometa"
                             : (room.level === 0 || room.packName) ? "custom"
@@ -533,17 +746,14 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     }
                 },
                 endRound = () => {
-                    if (this.state.activeWord) {
-                        room.currentWords.push({
-                            points: 1,
-                            word: this.state.activeWord,
-                            id: this.state.activeWordId,
-                            /* из вшитого словаря: words-manager не ответил — фронт
-                               показывает серую ссылку с объяснением */
-                            fallback: this.state.activeWordFallback || undefined
-                        });
-                        recordWordTime();
+                    if (this.state.activeWord)
+                        pushActiveWord();
+                    if (isMode("two-timers") && room.phase === 2) {
+                        room.clocks[room.currentTeam] = Math.max(room.timer, 0);
+                        if (room.timer <= 0)
+                            room.clockLoser = room.currentTeam;
                     }
+                    room.letters = null;
                     send(room.onlinePlayers, "active-word", null);
                     this.state.activeWord = undefined;
                     this.state.activeWordId = null;
@@ -555,6 +765,9 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         if (!room.soloMode)
                             room.teamRound++;
                         rotatePlayers();
+                        /* Время могло кончиться на любой команде, а начинают они по очереди */
+                        if (isSharedRound() && room.teams[this.state.sharedFirst])
+                            room.currentTeam = this.state.sharedFirst;
                         rotateTeams();
                     }
                     stopTimer();
@@ -732,6 +945,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 },
                 onUserAuth = (user) => {
                     authRanked(user, room.ranked);
+                    sendSalutesLeft(user);
                     update();
                 },
                 toggleSoloMode = (state) => {
@@ -899,10 +1113,12 @@ function init(wsServer, path, moderKey, turikAdmins) {
 
                     if (!this.state.wordSourceSet)
                         selectWordSet(room.rankedMode === 'nometa' ? 5 : room.rankedMode === 'easy' ? 1 : 2);
-                    if (room.currentPlayer === user && this.state.activeWord)
+                    if (this.state.activeWord && room.phase === 2 && room.teams[room.currentTeam]
+                        && wordViewers().includes(user))
                         send(user, "active-word", {
                             word: this.state.activeWord
                         });
+                    sendSalutesLeft(user);
                     update();
                     if (room.drawMode && this.state.drawList.length)
                         send(user, "draw-commit", this.state.drawList);
@@ -930,6 +1146,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     }
                 };
             this.updatePublicState = update;
+            this.registryLog = (text) => registry.log(text);
+            this.sendSalutesLeft = sendSalutesLeft;
             this.userJoin = userJoin;
             this.userLeft = userLeft;
             this.userEvent = userEvent;
@@ -937,6 +1155,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
             this.eventHandlers = {
                 ...this.eventHandlers,
                 "team-join": (user, id) => {
+                    /* соло или команды — станет известно вместе с настройками */
+                    if (this.turikCustom && room.turikSettings !== "ready") return;
                     if (!room.ranked || ((id === "new" || room.teams[id]) && room.rankedUsers[user]
                         && (!room.teams[id] || room.teams[id].players.size < 4))) {
                         if (id === "new" && (!room.soloMode || !Object.keys(room.teams).length)) {
@@ -957,6 +1177,9 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     update();
                 },
                 "action": (user) => {
+                    if (this.turikCustom && room.turikSettings !== "ready")
+                        return;
+                    let started = false;
                     if (!room.rankedResultsSaved && room.ranked && room.phase === 1 && room.soloModeRound === room.soloModeGoal)
                         saveRankedResults(user);
                     else if (room.phase === 0 && room.hostId === user && Object.keys(room.teams).length > 0
@@ -971,10 +1194,10 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             room.currentAssistant = room.currentAssistant || [...currentTeam.players][1];
                     } else if (room.phase === 1
                         && (!room.soloMode
-                            ? (room.teams[room.currentTeam].players.has(user))
+                            ? roundPlayers().has(user)
                             : (room.currentPlayer === user || room.currentAssistant === user))) {
                         if (room.currentPlayer !== user || (!room.soloMode
-                            ? room.readyPlayers.size !== room.teams[room.currentTeam].players.size
+                            ? room.readyPlayers.size !== roundPlayers().size
                             : room.readyPlayers.size !== 2))
                             if (room.readyPlayers.has(user))
                                 room.readyPlayers.delete(user);
@@ -988,7 +1211,16 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             room.readyPlayers.clear();
                             addWordPoints();
                             room.currentWords = [];
-                            if (!room.soloMode)
+                            if (isSharedRound()) {
+                                room.clockLoser = null;
+                                room.clocks = isMode("two-timers") ? Object.fromEntries(
+                                    Object.keys(room.teams).map((teamId) => [teamId, room.roundTime * 1000])) : null;
+                                Object.values(room.teams).forEach((team) => {
+                                    team.wordPoints = 0;
+                                });
+                                this.state.sharedFirst = room.currentTeam;
+                                this.state.wordStart = room.roundTime;
+                            } else if (!room.soloMode)
                                 room.teams[room.currentTeam].wordPoints = 0;
                             else {
                                 room.playerWordPoints[room.currentPlayer] = 0;
@@ -1011,59 +1243,75 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             this.fillHand();
                             this.reportPackPlayers(Object.values(room.teams).flatMap((team) => [...team.players]));
                             startTimer();
+                            started = true;
                         }
                     }
-                    if (room.phase === 2
-                        && (!room.deafMode ? room.currentPlayer === user : (room.teams[room.currentTeam].players.has(user) && room.currentPlayer !== user)
-                            && !this.wordSkippedCoolDown)) {
-                        if (room.currentWords.length > 99)
-                            endRound();
-                        else if (room.currentBet > room.currentWords.length + 1) {
-                            const nextWord = this.drawWord();
-                            if (nextWord) {
-                                if (this.state.activeWord) {
-                                    room.currentWords.push({
-                                        points: 1,
-                                        word: this.state.activeWord,
-                                        id: this.state.activeWordId,
-                                        fallback: this.state.activeWordFallback || undefined
-                                    });
-                                    recordWordTime();
-                                }
-                                this.state.activeWord = nextWord.text;
-                                this.state.activeWordId = nextWord.id;
-                                this.state.activeWordFallback = !!nextWord.fallback;
-                                if (this.state.round && this.state.round.lastWordTime == null)
-                                    this.state.round.lastWordTime = Date.now();
-                                send(room.currentPlayer, "active-word", {
-                                    word: this.state.activeWord
-                                });
-                                if (room.deafMode) {
-                                    this.wordSkippedCoolDown = true;
-                                    setTimeout(() => {
-                                        this.wordSkippedCoolDown = false;
-                                    }, 1000);
-                                }
-                            } else {
-                                endRound();
-                                room.wordsEnded = true;
-                            }
-                        } else
-                            endRound();
-                    }
+                    /* В толпе раунд начинает угадывающий, а слово сразу нужно остальным */
+                    if (room.phase === 2 && ((started && isMode("crowd")) || canPressNext(user)))
+                        nextWord(false);
                     update();
+                },
+                /* Пропуск без очка: обычный «Дальше» в этих режимах даёт время или ход */
+                "skip-word": (user) => {
+                    if (room.phase === 2 && this.state.activeWord && canPressNext(user)
+                        && (isMode("bonus-time") || isSharedRound())) {
+                        nextWord(true);
+                        update();
+                    }
+                },
+                /* Салют на всю комнату. Кто запустил, никому не говорим */
+                "salute": (user) => {
+                    const now = Date.now();
+                    if (!this.turikCustom || now < (this.saluteLockUntil || 0)
+                        || !Object.values(room.teams).some((team) => team.players.has(user))
+                        || !(salutesLeft(user) > 0))
+                        return;
+                    this.saluteLockUntil = now + SALUTE_PAUSE;
+                    spendSalute(this.turikTag, saluteKey(user));
+                    /* считаем тому, кто сейчас объясняет; в толпе — всем объясняющим.
+                       Между ходами не объясняет никто — и в счёт не идёт */
+                    const hit = this.state.salutes = this.state.salutes || {};
+                    if (room.phase === 2) wordViewers().forEach((id) => {
+                        const authId = room.authUsers[id]?._id;
+                        if (authId) hit[authId] = (hit[authId] || 0) + 1;
+                    });
+                    sendSalutesLeft(user);
+                    send(room.onlinePlayers, "salute");
+                },
+                "open-letter": (user) => {
+                    const word = this.state.activeWord;
+                    const guesser = room.soloMode
+                        ? room.currentAssistant === user
+                        : room.currentPlayer !== user && room.teams[room.currentTeam]?.players.has(user);
+                    if (!isMode("letters") || room.phase !== 2 || !word || !guesser
+                        || Date.now() < (this.letterLockUntil || 0))
+                        return;
+                    /* пробел и дефис буквами не считаем: открываем их вместе с соседней */
+                    const symbols = [...word], count = room.letters?.count || 0;
+                    let length = 0, opened = 0;
+                    while (length < symbols.length && opened <= count)
+                        if (/[\p{L}\p{N}]/u.test(symbols[length++])) opened++;
+                    if (opened <= count) return;
+                    room.letters = {count: opened, text: symbols.slice(0, length).join("")};
+                    /* двое угадывающих нажали разом — платим за одну */
+                    this.letterLockUntil = Date.now() + 500;
+                    update();
+                },
+                "turik-retry": (user) => {
+                    if (room.hostId === user && room.turikSettings === "error")
+                        this.loadTurikSettings();
                 },
                 "set-score": (user, data) => {
                     if (room.hostId === user && room.teams[data.teamId]) {
                         const team = room.teams[data.teamId];
-                        if (team && !isNaN(parseInt(data.score)))
-                            team.score = parseInt(data.score);
+                        if (team && !isNaN(parseScore(data.score)))
+                            team.score = parseScore(data.score);
                         update();
                     }
                 },
                 "set-player-score": (user, data) => {
-                    if (room.hostId === user && room.playerNames[data.playerId] && !isNaN(parseInt(data.score))) {
-                        room.playerScores[data.playerId] = parseInt(data.score);
+                    if (room.hostId === user && room.playerNames[data.playerId] && !isNaN(parseScore(data.score))) {
+                        room.playerScores[data.playerId] = parseScore(data.score);
                         update();
                     }
                 },
@@ -1136,7 +1384,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     update();
                 },
                 "select-word-set": (user, wordSet) => {
-                    if (!room.ranked && room.phase === 0 && room.hostId === user)
+                    if (!this.turikCustom && !room.ranked && room.phase === 0 && room.hostId === user)
                         selectWordSet(wordSet, user);
                 },
                 "give-host": (user, playerId) => {
@@ -1148,8 +1396,11 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     update();
                 },
                 "set-turn": (user, playerId) => {
-                    if (room.hostId === user && playerId)
+                    if (room.hostId === user && playerId) {
+                        const from = room.currentTeam;
                         setTurn(playerId);
+                        if (room.phase === 2) switchClock(from);
+                    }
                     update();
                 },
                 "set-assistant": (user, playerId) => {
@@ -1158,7 +1409,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     update();
                 },
                 "set-mode": (user, mode) => {
-                    if (!room.ranked && room.phase === 0 && room.hostId === user
+                    if (!this.turikCustom && !room.ranked && room.phase === 0 && room.hostId === user
                         && ['team', 'solo', 'deaf'].includes(mode) && mode !== room.mode) {
                         room.mode = mode;
                         room.deafMode = false;
@@ -1201,7 +1452,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 /* Пак из words-manager по id (WordPackSelector в движке);
                    ручного списка в комнате больше нет — веха 11 words-manager */
                 "setup-words-preset": async (user, packId) => {
-                    if (room.hostId !== user) return;
+                    if (room.hostId !== user || this.turikCustom) return;
                     let pack;
                     try {
                         pack = await this.loadWordPack(packId);
@@ -1212,7 +1463,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     update();
                 },
                 "toggle-ranked": (user, rankedMode) => {
-                    if (room.phase === 0 && room.hostId === user && room.rankedUsers[user]?.moderator)
+                    if (!this.turikCustom && room.phase === 0 && room.hostId === user && room.rankedUsers[user]?.moderator)
                         toggleRanked(!room.ranked, rankedMode);
                     update();
                 },
@@ -1224,6 +1475,86 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     registry.authUsers.processAchievement({user, room}, registry.achievements.aliasDarkTheme.id);
                 }
             };
+            if (this.turikCustom)
+                this.loadTurikSettings();
+        }
+
+        /* Настройки кастом-турика по имени комнаты. Берём один раз: после
+           раздачи ссылок в менеджере они уже не меняются */
+        async loadTurikSettings() {
+            const room = this.room;
+            room.turikSettings = "loading";
+            room.turikError = null;
+            this.updatePublicState();
+            let error = null;
+            try {
+                let name = String(room.roomId);
+                try {
+                    /* в адресе кириллица закодирована, менеджер знает «1А» */
+                    name = decodeURIComponent(name);
+                } catch (e) {
+                }
+                const response = await fetch(
+                    `${turikUrl}/api/room-settings?room=${encodeURIComponent(name)}`,
+                    {signal: AbortSignal.timeout(8000)});
+                if (!response.ok) throw new Error(`менеджер турика ответил ${response.status}`);
+                const settings = await response.json();
+                if (!settings.found) throw new Error("такой комнаты в турике нет");
+                if (!turikModes.includes(settings.mode)) throw new Error("этот режим игра пока не умеет");
+                const pack = settings.words === "pack" ? await this.loadWordPack(settings.pack.id) : null;
+                /* пока ждали ответа, комнату подняли из снимка */
+                if (room.turikSettings === "ready") return;
+                this.applyTurikSettings(settings, pack);
+                if (settings.image) void this.loadTurikImage(settings.image);
+            } catch (e) {
+                if (room.turikSettings === "ready") return;
+                error = e.message || String(e);
+                this.registryLog(`alias турик ${room.roomId}: ${error}`);
+                room.turikSettings = "error";
+                room.turikError = error;
+            }
+            this.updatePublicState();
+        }
+
+        /* Фон, который комнате выбрал менеджер: кладём туда же, куда ложится
+           загруженный игроками. Не приехал — играем без него */
+        async loadTurikImage(name) {
+            const room = this.room;
+            try {
+                const response = await fetch(`${turikUrl}/api/images/${encodeURIComponent(name)}`,
+                    {signal: AbortSignal.timeout(15000)});
+                if (!response.ok) throw new Error(`менеджер турика ответил ${response.status}`);
+                const dir = `${registry.config.appDir}/public/user-data/rooms`;
+                await fs.promises.mkdir(dir, {recursive: true});
+                await fs.promises.writeFile(`${dir}/${room.roomId}.png`, Buffer.from(await response.arrayBuffer()));
+                room.roomImage = +new Date();
+                this.updatePublicState();
+            } catch (e) {
+                this.registryLog(`alias турик ${room.roomId}, фон: ${e.message}`);
+            }
+        }
+
+        applyTurikSettings(settings, pack) {
+            const room = this.room;
+            room.turikMode = settings.mode;
+            room.turikTitle = settings.title || null;
+            room.soloMode = settings.kind === "solo";
+            room.mode = room.soloMode ? "solo" : "team";
+            room.roundTime = settings.turnTime;
+            if (room.soloMode)
+                room.soloModeGoal = settings.length;
+            else
+                room.turikStageRounds = settings.length;
+            if (pack)
+                this.setPack(pack);
+            else {
+                room.level = turikLevels[settings.words];
+                this.resetWordSource();
+                this.fillHand();
+            }
+            this.state.participants = settings.participants;
+            room.turikSettings = "ready";
+            room.onlinePlayers.forEach(this.sendSalutesLeft);
         }
 
         /* Поставить пак: played — строки, уже сыгранные до рестарта */
@@ -1294,6 +1625,12 @@ function init(wsServer, path, moderKey, turikAdmins) {
             if (room.level === 0) {
                 if (state.roomWordsList && room.wordIndex < state.roomWordsList.length)
                     return {id: null, text: state.roomWordsList[room.wordIndex++]};
+                /* в кастом-турике пак идёт по второму кругу: раунд не обрывать */
+                if (this.turikCustom && state.roomWordsList?.length) {
+                    shuffleArray(state.roomWordsList);
+                    room.wordIndex = 1;
+                    return {id: null, text: state.roomWordsList[0]};
+                }
                 return null;
             }
             let word = state.hand.shift();
@@ -1335,6 +1672,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     /* id сыгранных — чтобы после рестарта не пошли по
                        второму кругу; руку и вшитый список собираем заново */
                     played: this.state.played,
+                    salutes: this.state.salutes,
+                    participants: this.state.participants,
                     /* строки пака, которые уже были, — сам пак после
                        рестарта грузим заново по room.packId */
                     packPlayed: this.room.packId && this.state.roomWordsList
@@ -1387,6 +1726,10 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 this.room.teams[teamId].players = new JSONSet(this.room.teams[teamId].players);
             });
             this.room.onlinePlayers.clear();
+            this.room.letters = null;
+            /* сервер перезапустили, пока ждали менеджера */
+            if (this.turikCustom && this.room.turikSettings !== "ready")
+                this.loadTurikSettings();
         }
     }
 

@@ -969,3 +969,275 @@ a {
 .level-hint:hover::after {
     display: block;
 }
+
+/* Кастом-турик */
+.turik-round {
+    max-width: 420px;
+    margin: 0 auto 6px;
+    padding: 0 10px;
+}
+
+.turik-round-title {
+    font-size: 18px;
+}
+
+.turik-round-hint {
+    margin-top: 2px;
+    font-size: 14px;
+    opacity: 0.7;
+}
+
+/* На фоне комнаты текст теряется: под ним полупрозрачная плашка с размытием */
+.has-room-image .turik-round, .has-room-image .turik-round + .timer {
+    display: table;
+    padding: 4px 14px;
+    background: rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(6px);
+    border-radius: 8px;
+}
+
+.has-room-image .turik-round-hint {
+    opacity: 0.9;
+}
+
+.has-room-image .turik-round + .timer:empty {
+    display: none;
+}
+
+.has-room-image.dark-theme .turik-round, .has-room-image.dark-theme .turik-round + .timer {
+    background: rgba(20, 20, 20, 0.45);
+    color: #f0f0f0;
+}
+
+/* текст ошибки бывает длинным; обычные комнаты не трогаем */
+.turik-loading .status-text {
+    max-width: 300px;
+    margin: 0 auto;
+}
+
+.button-extra {
+    margin: 8px;
+    padding: 10px;
+    font-size: 20px;
+    background: #e5e5e5;
+    cursor: pointer;
+    user-select: none;
+}
+
+.dark-theme .button-extra {
+    background: rgb(94, 96, 96);
+}
+
+.open-letters {
+    margin-bottom: 6px;
+    font-size: 34px;
+    white-space: pre;
+}
+
+.team-number {
+    float: left;
+    opacity: 0.7;
+}
+
+.word-team, .word-letters {
+    position: absolute;
+    left: 6px;
+    top: 11px;
+    font-size: 16px;
+    opacity: 0.6;
+}
+
+.word:hover .word-team, .word:focus .word-team,
+.word:hover .word-letters, .word:focus .word-letters {
+    visibility: hidden;
+}
+
+.word.skipped .word-text {
+    opacity: 0.5;
+    text-decoration: line-through;
+}
+
+.word-letters {
+    color: #c0392b;
+    opacity: 1;
+}
+
+.dark-theme .word-letters {
+    color: #e0a0a0;
+}
+
+/* полоса прокрутки появлялась бы посреди раунда и сдвигала всё вбок */
+html:has(.compact) {
+    overflow-y: scroll;
+}
+
+.action-row.compact {
+    display: flex;
+    justify-content: center;
+}
+
+/* размеры постоянные: иначе пульт прыгал бы на каждой смене хода */
+.compact .action-pane {
+    position: relative;
+    flex: none;
+    width: 246px;
+}
+
+.compact .action-buttons {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    height: 60px;
+}
+
+.compact .status-text {
+    margin: auto;
+    font-size: 20px;
+}
+
+.compact .status-text.hidden {
+    display: none;
+}
+
+.compact .button-action.active, .compact .button-extra {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    margin: 0;
+    padding: 0 10px;
+}
+
+.compact .button-action {
+    flex: 1;
+    font-size: 34px;
+}
+
+.compact .button-extra {
+    font-size: 16px;
+}
+
+.team-clock {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 8px 12px;
+    font-size: 39px;
+    background: white;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    color: #9a9a9a;
+}
+
+.dark-theme .team-clock {
+    background: rgb(64, 64, 63);
+    color: #8a8a8a;
+}
+
+.team-clock.active {
+    color: inherit;
+    background: #9ccc65;
+}
+
+.dark-theme .team-clock.active {
+    color: inherit;
+    background: rgb(79, 109, 109);
+}
+
+.team-clock.lost {
+    color: #c0392b;
+}
+
+.dark-theme .team-clock.lost {
+    color: #e0a0a0;
+}
+
+.team-clock-name {
+    font-size: 14px;
+}
+
+@media (max-width: 620px) {
+    .team-clock {
+        padding: 6px;
+        font-size: 28px;
+    }
+
+    .team-clock-name {
+        font-size: 12px;
+    }
+}
+
+/* правый таймер упёрся бы в шестерёнку */
+@media (max-width: 500px) {
+    .compact {
+        margin-bottom: 48px;
+    }
+}
+
+/* Салют: кнопка справа по центру, холст поверх всего */
+.salute-button {
+    position: fixed;
+    right: 0;
+    top: 50%;
+    z-index: 5;
+    transform: translateY(-50%);
+    padding: 8px 9px 9px;
+    border-radius: 8px 0 0 8px;
+    background: white;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    text-align: center;
+    user-select: none;
+    cursor: default;
+}
+
+.dark-theme .salute-button {
+    background: rgb(64, 64, 63);
+}
+
+.salute-button.active {
+    cursor: pointer;
+}
+
+.salute-button.active:hover .salute-icon {
+    transform: scale(1.15);
+}
+
+.salute-icon {
+    display: block;
+    font-size: 28px;
+    line-height: 34px;
+    opacity: 0.35;
+    filter: grayscale(1);
+    transition: transform 0.15s;
+}
+
+.salute-button.active .salute-icon {
+    opacity: 1;
+    filter: none;
+}
+
+.salute-left {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    margin-top: 5px;
+}
+
+.salute-left i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #e9a83a;
+}
+
+.salute-left i.spent {
+    background: rgba(128, 128, 128, 0.45);
+}
+
+.salute-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}

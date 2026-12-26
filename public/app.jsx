@@ -11,6 +11,65 @@ function makeId() {
 }
 
 
+/* Кастом-турик: правила раунда приходят от турик-менеджера вместе с названием */
+const turikHints = {
+    "crowd": "Один угадывает, остальные объясняют",
+    "bonus-time": "+3 секунды за слово",
+    "letters": "Буква стоит 0.1 балла",
+    "shared-timer": "Меньше очков — лучше",
+    "two-timers": "У кого вышло время, тот проиграл"
+};
+/* Очки бывают дробными: без округления 0.1 + 0.2 вылезает хвостом */
+const roundScore = (value) => Math.round(value * 10) / 10;
+/* Слово ходит между командами, играют обе сразу */
+const isSharedRound = (mode) => mode === "shared-timer" || mode === "two-timers";
+/* Общий таймер: стрелки у слова переключают секунды → 0 (снять) → 20 (штраф) */
+const cycleSeconds = (word, step) => {
+    const values = [...new Set([word.seconds, 0, 20])];
+    const index = Math.max(values.indexOf(word.points), 0);
+    return values[(index + step + values.length) % values.length];
+};
+
+class TurikRound extends React.Component {
+    render() {
+        const data = this.props.data;
+        if (data.turikSettings !== "ready") return "";
+        const
+            total = data.soloMode ? data.soloModeGoal : data.turikStageRounds,
+            current = Math.min((data.soloMode ? data.soloModeRound : data.teamRound) + 1, total);
+        return (
+            <div className="turik-round">
+                <div className="turik-round-title">
+                    {data.turikTitle ? `${data.turikTitle} · ` : ""}{data.soloMode ? "круг" : data.turikMode === "two-timers" ? "партия" : "ход"} {current} из {total}
+                </div>
+                {turikHints[data.turikMode]
+                    ? <div className="turik-round-hint">{turikHints[data.turikMode]}</div> : ""}
+            </div>
+        );
+    }
+}
+
+/* Салют: три на весь турик. Общая пауза после любого запуска — и чтобы двойной
+   клик не съел два, и чтобы вспышки не частили */
+class SaluteButton extends React.Component {
+    render() {
+        const {data, game} = this.props, {salutesLeft: left, salutePaused: paused} = data;
+        const seated = Object.values(data.teams || {}).some((team) => [...team.players].includes(data.userId));
+        if (data.turikSettings !== "ready" || left == null || !seated) return "";
+        const active = left > 0 && !paused;
+        return (
+            <div className={cs("salute-button", {active})}
+                 title={left > 0 ? "Запустить салют. Кто запустил, никто не узнает" : "Салюты кончились"}
+                 onClick={() => active && game.socket.emit("salute")}>
+                <span className="salute-icon">🎆</span>
+                <span className="salute-left">
+                    {[0, 1, 2].map((i) => <i key={i} className={cs({spent: i >= left})}/>)}
+                </span>
+            </div>
+        );
+    }
+}
+
 class Teams extends React.Component {
     render() {
         const
@@ -28,6 +87,7 @@ class Teams extends React.Component {
                         let score = data.teams[teamId].score;
                         if (data.gameIsOver && data.teams[teamId].wordPoints > 0)
                             score += data.teams[teamId].wordPoints;
+                        score = roundScore(score);
                         return (<div onClick={() => game.handleTeamClick(teamId)} className={cs("team", {
                             join: !(teamId !== "new" || data.phase !== 0),
                             current: data.currentTeam === teamId,
@@ -41,6 +101,8 @@ class Teams extends React.Component {
                                         onClick={(evt) => game.handleSetScore(teamId, evt)}>
                                         edit
                                     </i>) : ""}
+                                {isSharedRound(data.turikMode) ?
+                                    <span className="team-number">Команда {index + 1}</span> : ""}
                                 Score: {score}
                                 {!data.gameIsOver ? <span className={cs("word-points", {
                                     active: data.teams[teamId].wordPoints,
@@ -82,8 +144,29 @@ class Spectators extends React.Component {
     }
 }
 
+const formatTimer = (ms) => new Date(Math.max(ms, 0)).toUTCString().match(/(\d\d:\d\d )/)[0].trim();
+
+/* Таймер команды сбоку от пульта: над словами его утаскивало бы вверх вместе со списком */
+class TeamClock extends React.Component {
+    render() {
+        const
+            {data, index} = this.props,
+            teamId = Object.keys(data.teams)[index];
+        if (data.turikMode !== "two-timers" || data.phase === 0 || !teamId)
+            return "";
+        const active = data.phase === 2 && data.currentTeam === teamId;
+        return (
+            <div className={cs("team-clock", {active, lost: data.clockLoser === teamId})}>
+                <div className="team-clock-name">Команда {index + 1}</div>
+                {formatTimer(active ? data.timer : data.clocks?.[teamId] ?? data.roundTime * 1000)}
+            </div>
+        );
+    }
+}
+
 class Timer extends React.Component {
     render() {
+        const data = this.props.data;
         return (
             <div className="timer">
                 {this.props.data.timer && (new Date(this.props.data.timer)).toUTCString().match(/(\d\d:\d\d )/)[0].trim()}
@@ -99,22 +182,29 @@ class Words extends React.Component {
     render() {
         const
             data = this.props.data,
-            game = this.props.game;
+            game = this.props.game,
+            sharedTimer = data.turikMode === "shared-timer",
+            teamIds = Object.keys(data.teams);
         return (
-            <div className={cs("words", data.phase === 1 ? " counting" : "")}>
+            <div className={cs("words", data.phase === 1 && data.turikMode !== "two-timers" ? " counting" : "")}>
                 {data.currentWords && ((!(data.activeWord && data.phase === 2) ? data.currentWords : data.currentWords.concat([{
                     points: 1,
                     word: data.activeWord
                 }])).map((word, index) => (
-                    <div className="word"
+                    <div className={cs("word", {skipped: word.skipped})}
                          onTouchStart={(e) => e.target.focus()}
                     >
                         {game.isMobile ? <div className="points-button remove-points" onClick={() =>
                             game.handleRemoveWordPoints(index)}>−</div> : ""}
-                        &nbsp;{hyphenate(hyphenateEn(word.word))}&nbsp;
+                        {word.team ? <span className="word-team" title={`Команда ${teamIds.indexOf(word.team) + 1}`}>
+                            {teamIds.indexOf(word.team) + 1}</span> : ""}
+                        &nbsp;<span className="word-text">{hyphenate(hyphenateEn(word.word))}</span>&nbsp;
+                        {word.letters ? <span className="word-letters" title={`Открыто букв: ${word.letters}`}>
+                            −{roundScore(word.letters * 0.1)}</span> : ""}
                         <input
                             className={cs({positive: word.points > 0, negative: word.points < 0})}
-                            type="number" value={word.points} min="-1" max="1"
+                            type="number" value={word.points}
+                            min={sharedTimer ? undefined : "-1"} max={sharedTimer ? undefined : "1"}
                             onChange={evt => game.handleChangeWordPoints(index, evt.target.valueAsNumber)}
                         />
 
@@ -141,8 +231,8 @@ class Player extends React.Component {
                снаружи, и ждать, пока действующий хост сам отдаст управление, некогда */
             canGiveHost = isHost || (data.turikAdmins || []).includes(data.userId);
         let score = data.playerScores[id] || 0;
-        if (data.gameIsOver && data.playerWordPoints[id] > 0)
-            score += data.playerWordPoints[id];
+        if (data.gameIsOver && data.playerWordPoints[id])
+            score = roundScore(score + data.playerWordPoints[id]);
         const scoreKey = data.rankedMode === 'nometa' ? 'scoreNoMeta' : data.rankedMode === 'easy' ? 'scoreEasy' : 'score';
         return (
             <div className={cs("player", {
@@ -271,6 +361,13 @@ class Game extends React.Component {
                 activeWord: data && data.word
             }));
         });
+        this.socket.on("salutes-left", (salutesLeft) => this.setState({salutesLeft}));
+        this.socket.on("salute", () => {
+            window.launchSalute();
+            this.setState({salutePaused: true});
+            clearTimeout(this.saluteTimeout);
+            this.saluteTimeout = setTimeout(() => this.setState({salutePaused: false}), 3000);
+        });
         this.socket.on("timer-end", () => {
             this.timerSound.play();
         });
@@ -394,7 +491,21 @@ class Game extends React.Component {
         } else this.socket.emit("action");
     }
 
+    setWordSeconds(id, value) {
+        this.state.currentWords[id].points = value;
+        this.socket.emit("set-word-points", this.state.currentWords);
+    }
+
     handleChangeWordPoints(id, value) {
+        const word = this.state.currentWords[id];
+        if (word && word.seconds !== undefined) {
+            /* на единицу поле меняют стрелки, остальное набрано руками */
+            if (Math.abs(value - word.points) === 1)
+                this.setWordSeconds(id, cycleSeconds(word, word.points - value));
+            else if (value >= 0 && value <= this.state.roundTime)
+                this.setWordSeconds(id, Math.round(value));
+            return;
+        }
         if (value > -2 && value < 2) {
             this.state.currentWords[id].points = value;
             this.socket.emit("set-word-points", this.state.currentWords);
@@ -402,6 +513,9 @@ class Game extends React.Component {
     }
 
     handleAddWordPoints(id) {
+        const word = this.state.currentWords[id];
+        if (word && word.seconds !== undefined)
+            return this.setWordSeconds(id, cycleSeconds(word, -1));
         const value = this.state.currentWords[id].points + 1;
         if (value < 2) {
             this.state.currentWords[id].points = value;
@@ -410,6 +524,9 @@ class Game extends React.Component {
     }
 
     handleRemoveWordPoints(id) {
+        const word = this.state.currentWords[id];
+        if (word && word.seconds !== undefined)
+            return this.setWordSeconds(id, cycleSeconds(word, 1));
         const value = this.state.currentWords[id].points - 1;
         if (value > -2) {
             this.state.currentWords[id].points = value;
@@ -583,16 +700,32 @@ class Game extends React.Component {
                     isTeamTurn = !data.soloMode
                         ? data.currentTeam && data.teams[data.currentTeam] && !!~data.teams[data.currentTeam].players.indexOf(data.userId)
                         : data.currentPlayer === data.userId || data.currentAssistant === data.userId,
+                    turikMode = data.turikMode,
+                    /* с общим таймером готовятся и играют обе команды сразу */
+                    roundPlayers = isSharedRound(turikMode)
+                        ? Object.values(data.teams).flatMap((team) => team.players)
+                        : (data.teams[data.currentTeam] || {players: []}).players,
+                    isRoundPlayer = data.soloMode ? isTeamTurn : roundPlayers.includes(data.userId),
+                    /* в толпе «со стрелкой» тот, кто угадывает */
+                    isExplainer = turikMode === "crowd" ? isTeamTurn && !isTurn : isTurn,
                     currentTeam = data.teams[data.currentTeam],
-                    settingsMode = isHost && this.state.phase === 0 && !this.state.ranked;
-                let actionText, statusText,
+                    settingsMode = isHost && this.state.phase === 0 && !this.state.ranked,
+                    /* режим и словарь кастом-турика заданы в менеджере */
+                    rulesMode = settingsMode && !data.turikSettings;
+                let actionText, statusText, extraAction,
                     showWordsBet = false,
                     gameIsOver,
                     hasPlayers = data.phase !== 0;
                 data.showWatermark = false;
                 data.gameIsOver = false;
                 this.unsavedRankedResults = false;
-                if (data.phase === 0) {
+                if (data.phase === 0 && data.turikSettings === "loading")
+                    statusText = "Загружаем настройки турика…";
+                else if (data.phase === 0 && data.turikSettings === "error") {
+                    statusText = `Настройки турика не загрузились: ${data.turikError}`;
+                    if (isHost)
+                        extraAction = {text: "Повторить", event: "turik-retry"};
+                } else if (data.phase === 0) {
                     const firstTeam = data.teams[Object.keys(data.teams)[0]];
                     hasPlayers = firstTeam && (!data.soloMode ? firstTeam.players.length > 0 : firstTeam.players.length > 1);
                     if (hasPlayers && (!data.ranked || firstTeam.players.length === 4)) {
@@ -613,14 +746,21 @@ class Game extends React.Component {
                         data.gameIsOver = true;
                         const playerWin = Object.keys(data.playerScores).sort((idA, idB) =>
                             (data.playerScores[idB] + (data.playerWordPoints[idB] || 0)) - (data.playerScores[idA] + (data.playerWordPoints[idA] || 0)))[0];
-                        statusText = `Победил ${window.commonRoom?.getPlayerName(playerWin)}!`;
+                        /* в турике ничья законна, места расставит менеджер */
+                        statusText = data.turikSettings ? "Все круги сыграны"
+                            : `Победил ${window.commonRoom?.getPlayerName(playerWin)}!`;
                         data.showWatermark = true;
                         if (data.ranked && !data.rankedResultsSaved && data.hostId === data.userId) {
                             this.unsavedRankedResults = true;
                             actionText = "Сохранить";
                         }
                     }
-                    if (Object.keys(data.teams).indexOf(data.currentTeam) === 0) {
+                    if (data.turikSettings && !data.soloMode && data.teamRound >= data.turikStageRounds) {
+                        gameIsOver = true;
+                        data.gameIsOver = true;
+                        statusText = turikMode === "two-timers" ? "Все партии сыграны" : "Все ходы сыграны";
+                    }
+                    if (!data.turikSettings && Object.keys(data.teams).indexOf(data.currentTeam) === 0) {
                         let mostPoints = 0,
                             mostPointsTeam,
                             teamsReachedGoal = Object.keys(data.teams).filter(teamId => {
@@ -644,22 +784,31 @@ class Game extends React.Component {
                     }
                     //showWordsBet = true;
                     if (!gameIsOver) {
-                        if (isTurn && (!data.soloMode ? data.readyPlayers.length === currentTeam.players.length : data.readyPlayers.length === 2)) {
+                        if (isTurn && (!data.soloMode ? data.readyPlayers.length === roundPlayers.length : data.readyPlayers.length === 2)) {
                             actionText = "Начать!";
-                            statusText = "Приготовься объяснять";
-                        } else if (isTeamTurn) {
+                            statusText = turikMode === "crowd" ? "Приготовься угадывать" : "Приготовься объяснять";
+                        } else if (isRoundPlayer) {
                             actionText = "Готов";
-                            statusText = "Ждём команду.";
+                            statusText = isSharedRound(turikMode) ? "Ждём всех" : "Ждём команду.";
                         } else
                             statusText = "Ждём другую команду.";
                     }
                     this.gameIsOver = gameIsOver;
                 } else if (data.phase === 2) {
-                    if (isTeamTurn && (!data.deafMode ? isTurn : !isTurn)) {
+                    if (isTeamTurn && (!data.deafMode ? isExplainer : !isTurn)) {
                         statusText = !data.deafMode ? "Объясняй!" : "Угадывай!";
                         actionText = "Дальше";
-                    } else if (isTeamTurn)
+                        if (turikMode === "bonus-time" || isSharedRound(turikMode))
+                            extraAction = {
+                                text: turikMode === "two-timers" ? "Пропустить −3 сек" : "Пропустить",
+                                event: "skip-word"
+                            };
+                    } else if (isTeamTurn) {
                         statusText = data.deafMode ? "Объясняй!" : "Угадывай!";
+                        if (turikMode === "letters")
+                            extraAction = {text: "Открыть букву −0.1", event: "open-letter"};
+                    } else if (isSharedRound(turikMode) && isRoundPlayer)
+                        statusText = "Угадывает другая команда";
                     else
                         statusText = "Играет другая команда — молчим.";
                     const timerSecondDiff = ((this.state.timer % 100) || 100);
@@ -682,6 +831,9 @@ class Game extends React.Component {
                     }
                 }
                 showWordsBet = false;
+                /* Ход переходит каждые несколько секунд, и пульт не должен прыгать: в нём
+                   одна строка постоянной высоты — либо кнопки, либо надпись */
+                const compact = isSharedRound(turikMode) && data.phase !== 0;
                 return (
                     <div className="game">
                         <CommonRoom state={this.state} app={this}/>
@@ -719,12 +871,25 @@ class Game extends React.Component {
                                 </div>
                             </div>
                             <div className="control-pane">
-                                <Timer data={this.state}/>
+                                <TurikRound data={this.state}/>
+                                {isSharedRound(turikMode) ? "" : <Timer data={this.state}/>}
                                 <Words data={this.state}
                                        game={this}/>
                                 <br/>
+                                <div className={cs("action-row", {
+                                    compact,
+                                    "turik-loading": data.turikSettings && data.turikSettings !== "ready"
+                                })}>
+                                <TeamClock data={this.state} index={0}/>
                                 <div className="action-pane">
-                                    <div className="status-text">
+                                    {/* слов за раунд много: над списком таймер уезжал бы вверх */}
+                                    {turikMode === "shared-timer" && compact
+                                        ? <div className="timer">
+                                            {formatTimer(data.phase === 2 ? data.timer : data.roundTime * 1000)}</div> : ""}
+                                    {data.phase === 2 && turikMode === "letters"
+                                        ? <div className="open-letters">{data.letters?.text || ""}…</div> : ""}
+                                    <div className="action-buttons">
+                                    <div className={cs("status-text", {hidden: compact && actionText})}>
                                         {statusText}
                                         <span className={cs("words-bet-label", {active: showWordsBet})}> Слов: </span>
                                         <input
@@ -741,8 +906,15 @@ class Game extends React.Component {
                                                  active: !!actionText,
                                              })
                                          }>{actionText}</div>
+                                    {extraAction ? <div className="button-extra"
+                                                        onClick={() => this.socket.emit(extraAction.event)}>
+                                        {extraAction.text}</div> : ""}
+                                    </div>
+                                </div>
+                                <TeamClock data={this.state} index={1}/>
                                 </div>
                             </div>
+                            <SaluteButton data={this.state} game={this}/>
                             <div className="host-controls" onTouchStart={(e) => e.target.focus()}>
                                 <div className="host-controls-menu">
                                     <div>
@@ -751,7 +923,7 @@ class Game extends React.Component {
                                                 <div className="set-goal"><i title="Очки до победы"
                                                                              className="material-icons">flag</i>
                                                     {settingsMode && this.state.soloMode ? `${this.state.soloModeRound}/` : ""}
-                                                    {settingsMode ? (<input id="goal"
+                                                    {settingsMode && !(data.turikSettings && !data.soloMode) ? (<input id="goal"
                                                                             type="number"
                                                                             min="1"
                                                                             value={!this.state.soloMode
@@ -761,7 +933,9 @@ class Game extends React.Component {
                                                     />) : (<span
                                                         className="value">{this.state.soloMode
                                                         ? `${this.state.soloModeRound}/${this.state.soloModeGoal}`
-                                                        : this.state.goal}</span>)}
+                                                        : data.turikSettings
+                                                            ? `${data.teamRound}/${data.turikStageRounds}`
+                                                            : this.state.goal}</span>)}
                                                 </div>
                                                 <div className="set-round-time"><i title="Время раунда"
                                                                                    className="material-icons">timer</i>
@@ -775,19 +949,19 @@ class Game extends React.Component {
                                             </div>
                                             {
                                                 !data.ranked ? (<div className={cs("team-mode", {
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": this.state.mode === 'team'
                                                 })} onClick={() => this.handleClickSetMode('team')}>team
                                                 </div>) : ''
                                             }
                                             <div className={cs("team-mode", {
-                                                "settings-button": settingsMode,
+                                                "settings-button": rulesMode,
                                                 "level-selected": this.state.mode === 'solo'
                                             })}
                                                  onClick={() => this.handleClickSetMode('solo')}>solo
                                             </div>
                                             <div className={cs("team-mode", {
-                                                "settings-button": settingsMode,
+                                                "settings-button": rulesMode,
                                                 "level-selected": this.state.mode === 'deaf'
                                             })}
                                                  onClick={() => this.handleClickSetMode('deaf')}>deaf
@@ -832,7 +1006,7 @@ class Game extends React.Component {
                                         <div className="start-game-buttons">
                                             <div
                                                 className={cs({
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": data.level === 1
                                                 })}
                                                 onClick={() => this.handleClickLevel(1)}><i
@@ -840,7 +1014,7 @@ class Game extends React.Component {
                                             </div>
                                             <div
                                                 className={cs({
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": this.state.level === 2
                                                 })}
                                                 onClick={() => this.handleClickLevel(2)}><i
@@ -848,7 +1022,7 @@ class Game extends React.Component {
                                             </div>
                                             <div
                                                 className={cs({
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": this.state.level === 3
                                                 })}
                                                 onClick={() => this.handleClickLevel(3)}><i
@@ -856,7 +1030,7 @@ class Game extends React.Component {
                                             </div>
                                             <div
                                                 className={cs({
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": this.state.level === 4
                                                 })}
                                                 onClick={() => this.handleClickLevel(4)}><i
@@ -866,7 +1040,7 @@ class Game extends React.Component {
                                         <div className="start-game-buttons row-2">
                                             <div
                                                 className={cs("meta-game-button", {
-                                                    "settings-button": settingsMode,
+                                                    "settings-button": rulesMode,
                                                     "level-selected": this.state.level === 5
                                                 })}
                                                 onClick={() => this.handleClickLevel(5)}><i
@@ -973,7 +1147,7 @@ class Game extends React.Component {
                                     </div>
                                 </div>
                             </div>) : ""}
-                            <WordPackSelector data={data} app={this} available={settingsMode}/>
+                            <WordPackSelector data={data} app={this} available={rulesMode}/>
                         </div>
                     </div>
                 );
