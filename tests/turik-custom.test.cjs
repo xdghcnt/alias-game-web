@@ -59,12 +59,12 @@ const registry = {
 sandbox.module.exports({app: {get() {}, use() {}}, users: registry, static: () => () => {}}, '/bg/alias', '', null);
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
-const open = async (settings, players = [['a1', 'a2', 'a3'], ['b1', 'b2', 'b3']]) => {
+const open = async (settings, players = [['a1', 'a2', 'a3'], ['b1', 'b2', 'b3']], roomId = 'turik-custom-abcde-1%D0%90') => {
     answer = settings instanceof Error ? settings
         : {found: true, title: 'Т', mode: 'classic', kind: 'team', size: 3, length: 6, turnTime: 60, words: 'normal', ...settings};
     ticks = new Map();
     const sent = {}, events = [];
-    const state = new GameState('a1', {roomId: 'turik-custom-abcde-1%D0%90'}, {
+    const state = new GameState('a1', {roomId}, {
         send: (target, event, data) => {
             events.push([target, event, data]);
             if (event === 'active-word')
@@ -290,7 +290,7 @@ test('Фон от менеджера ложится под именем комн
     assert.ok(!broken.room.roomImage);
 });
 
-test('Салюты: три на турик в любых комнатах, счёт идёт объясняющему, запустившего не видно', async () => {
+test('Салюты: запас общий на все комнаты, счёт идёт объясняющему, запустившего не видно', async () => {
     const accounts = {a1: {_id: 'A1'}, a2: {_id: 'A2'}, a3: {_id: 'A3'}, b1: {_id: 'B1'}};
     const {room, emit, begin, state, events} = await open({});
     Object.assign(room.authUsers, accounts);
@@ -321,6 +321,38 @@ test('Салюты: три на турик в любых комнатах, сч�
     next.emit('salute', 'b1');
     assert.equal(next.events.filter(([, event]) => event === 'salute').length, 1);
     assert.deepEqual({...next.state.state.salutes}, {A2: 1, A3: 1});
+});
+
+test('Салюты: с каждым раундом возвращается один, больше трёх не копится', async () => {
+    const at = async (round) => {
+        const game = await open({}, undefined, `turik-custom-vozvrat-${round}%D0%90`);
+        Object.assign(game.room.authUsers, {b1: {_id: 'B1'}});
+        const left = () => {
+            game.state.onUserAuth('b1');
+            return game.events.filter(([to, event]) => to === 'b1' && event === 'salutes-left').at(-1)[2];
+        };
+        const launch = (times) => {
+            for (let i = 0; i < times; i++) {
+                game.emit('salute', 'b1');
+                now += 4000;
+            }
+            return left();
+        };
+        return {left, launch};
+    };
+    const first = await at(1);
+    assert.equal(first.left(), 3);
+    assert.equal(first.launch(4), 0);
+    const second = await at(2);
+    assert.equal(second.left(), 1);
+    assert.equal(second.launch(1), 0);
+    /* вернулся в старую комнату — оттуда лишнего не получить */
+    assert.equal(first.launch(1), 0);
+    assert.equal(second.left(), 0);
+    assert.equal((await at(4)).left(), 2);
+    const tenth = await at(10);
+    assert.equal(tenth.left(), 3);
+    assert.equal(tenth.launch(1), 2);
 });
 
 test('Салюты: между ходами можно, но в счёт не идут; чужим нельзя', async () => {

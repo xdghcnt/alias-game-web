@@ -49,7 +49,7 @@ class TurikRound extends React.Component {
     }
 }
 
-/* Салют: три на весь турик. Общая пауза после любого запуска — и чтобы двойной
+/* Салют: запас из трёх, с каждым раундом возвращается один. Общая пауза после любого запуска — и чтобы двойной
    клик не съел два, и чтобы вспышки не частили */
 class SaluteButton extends React.Component {
     render() {
@@ -59,7 +59,7 @@ class SaluteButton extends React.Component {
         const active = left > 0 && !paused;
         return (
             <div className={cs("salute-button", {active})}
-                 title={left > 0 ? "Запустить салют. Кто запустил, никто не узнает" : "Салюты кончились"}
+                 title={left > 0 ? "Запустить салют. Кто запустил, никто не узнает" : "Салюты кончились. В следующем раунде вернётся один"}
                  onClick={() => active && game.socket.emit("salute")}>
                 <span className="salute-icon">🎆</span>
                 <span className="salute-left">

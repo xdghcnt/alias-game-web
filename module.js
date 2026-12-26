@@ -71,8 +71,9 @@ function init(wsServer, path, moderKey, turikAdmins) {
             data.split("\n").forEach((row) => row && rankedGames.push(JSON.parse(row)));
     });
 
-    /* Кто сколько салютов потратил: {метка турика: {человек: сколько}}. Комнат в
-       турике много, а запас один, поэтому счёт общий и переживает рестарт.
+    /* Запас салютов: {метка турика: {человек: {left, round}}} — сколько осталось и в
+       каком раунде потрачен последний. С каждым новым раундом возвращается один, но не
+       больше SALUTES. Комнат в турике много, поэтому счёт общий и переживает рестарт.
        Салют анонимный: наружу это не отдаём никому */
     const salutesFile = `${appDir}/turik-salutes.json`;
     let salutesSpent = {};
@@ -81,12 +82,17 @@ function init(wsServer, path, moderKey, turikAdmins) {
     } catch (e) {
         /* файла ещё нет */
     }
-    const spendSalute = (tag, person) => {
-        const spent = salutesSpent[tag] || {};
+    const countSalutes = (tag, person, round) => {
+        const last = salutesSpent[tag]?.[person];
+        return last?.left === undefined ? SALUTES : Math.min(SALUTES, last.left + Math.max(0, round - last.round));
+    };
+    const spendSalute = (tag, person, round) => {
+        const spent = salutesSpent[tag] || {}, left = countSalutes(tag, person, round);
         /* прошлые турики не копим; текущий — всегда последний */
         delete salutesSpent[tag];
         salutesSpent = Object.fromEntries([...Object.entries(salutesSpent).slice(-4), [tag, spent]]);
-        spent[person] = (spent[person] || 0) + 1;
+        /* из комнаты прошлого раунда номер назад не откатываем — вернулось бы лишнее */
+        spent[person] = {left: left - 1, round: Math.max(round, spent[person]?.round || 0)};
         fs.writeFile(salutesFile, JSON.stringify(salutesSpent), (error) => {
             if (error) registry.log(`alias салюты: ${error.message}`);
         });
@@ -348,6 +354,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
             this.turikCustom = /^turik-custom-/i.test(String(room.roomId || ""));
             /* метка турика из имени комнаты: turik-custom-<метка>-<игра> */
             this.turikTag = this.turikCustom ? String(room.roomId).split("-")[2] : null;
+            /* игра начинается с номера раунда: 4А — четвёртый */
+            this.turikRound = this.turikCustom ? parseInt(String(room.roomId).split("-")[3]) || 1 : null;
             if (this.turikCustom) {
                 room.turik = true;
                 room.goal = 999;
@@ -498,7 +506,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     if (!this.turikCustom || room.turikSettings !== "ready"
                         || participants.length && !participants.includes(room.authUsers[user]?._id))
                         return null;
-                    return SALUTES - (salutesSpent[this.turikTag]?.[saluteKey(user)] || 0);
+                    return countSalutes(this.turikTag, saluteKey(user), this.turikRound);
                 },
                 sendSalutesLeft = (user) => {
                     if (this.turikCustom)
@@ -1267,7 +1275,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         || !(salutesLeft(user) > 0))
                         return;
                     this.saluteLockUntil = now + SALUTE_PAUSE;
-                    spendSalute(this.turikTag, saluteKey(user));
+                    spendSalute(this.turikTag, saluteKey(user), this.turikRound);
                     /* считаем тому, кто сейчас объясняет; в толпе — всем объясняющим.
                        Между ходами не объясняет никто — и в счёт не идёт */
                     const hit = this.state.salutes = this.state.salutes || {};
