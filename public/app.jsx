@@ -17,7 +17,8 @@ const turikHints = {
     "bonus-time": "+3 секунды за слово",
     "letters": "Буква стоит 0.1 балла",
     "shared-timer": "Меньше очков — лучше",
-    "two-timers": "У кого вышло время, тот проиграл"
+    "two-timers": "У кого вышло время, тот проиграл",
+    "own-packs": "Каждый объясняет свой пак"
 };
 /* Очки бывают дробными: без округления 0.1 + 0.2 вылезает хвостом */
 const roundScore = (value) => Math.round(value * 10) / 10;
@@ -36,14 +37,15 @@ class TurikRound extends React.Component {
         if (data.turikSettings !== "ready") return "";
         const
             total = data.soloMode ? data.soloModeGoal : data.turikStageRounds,
+            ownPack = data.turikMode === "own-packs" && data.phase !== 0 && data.ownPacks[data.currentPlayer],
+            hint = ownPack ? `Пак: ${ownPack.name}` : turikHints[data.turikMode],
             current = Math.min((data.soloMode ? data.soloModeRound : data.teamRound) + 1, total);
         return (
             <div className="turik-round">
                 <div className="turik-round-title">
                     {data.turikTitle ? `${data.turikTitle} · ` : ""}{data.soloMode ? "круг" : data.turikMode === "two-timers" ? "партия" : "ход"} {current} из {total}
                 </div>
-                {turikHints[data.turikMode]
-                    ? <div className="turik-round-hint">{turikHints[data.turikMode]}</div> : ""}
+                {hint ? <div className="turik-round-hint">{hint}</div> : ""}
             </div>
         );
     }
@@ -301,6 +303,9 @@ class Player extends React.Component {
                         ) : ""}
                     </div>
                 ) : ""}
+                {data.turikMode === "own-packs" && data.ownPacks && !this.props.spectator
+                    ? <div className="own-pack" title={data.ownPacks[id]?.name}>
+                        {data.ownPacks[id]?.name || "случайный пак"}</div> : ""}
             </div>
         );
     }

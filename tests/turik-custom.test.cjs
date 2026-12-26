@@ -48,15 +48,26 @@ const registry = {
     handleAppPage() {}, createRoomManager: (p, C) => { GameState = C; },
     authUsers: {getByDiscordId: async () => null, getUserId: (id) => id},
     RoomState: class {
-        constructor(id, data) {
+        constructor(id, data, users) {
+            this.send = (...args) => users.send(...args);
             this.room = {roomId: data.roomId, authUsers: {}, voiceEnabled: false};
             this.eventHandlers = {};
         }
         async loadWordPack(id) { return {id, name: 'Нг', items: ['а', 'б', 'в']}; }
         reportPackPlayers() {}
+        authUserId(user) { return this.room.authUsers[user]?._id; }
     },
 };
-sandbox.module.exports({app: {get() {}, use() {}}, users: registry, static: () => () => {}}, '/bg/alias', '', null);
+/* words-manager: слова уровней не отдаёт (enabled), паки — да */
+const wordsApi = {
+    enabled: false,
+    packs: async () => ({packs: [{id: 'rnd', name: 'Случайный', lines: 80, plays: 5}, {id: 'мал', name: 'Мал', lines: 3, plays: 99}]}),
+    packItems: async (id) => {
+        if (id === 'чужой') throw Object.assign(new Error('нет'), {status: 404});
+        return {id, name: `Пак ${id}`, items: [`${id}1`, `${id}2`]};
+    },
+};
+sandbox.module.exports({app: {get() {}, use() {}}, users: registry, wordsApi, static: () => () => {}}, '/bg/alias', '', null);
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 const open = async (settings, players = [['a1', 'a2', 'a3'], ['b1', 'b2', 'b3']], roomId = 'turik-custom-abcde-1%D0%90') => {
@@ -249,6 +260,33 @@ test('Хост меняет число ходов: после последнег
     const solo = await open({kind: 'solo', length: 2}, [['a1', 'a2', 'a3']]);
     solo.emit('set-goal', 'a1', 3);
     assert.equal(solo.room.soloModeGoal, 3);
+});
+
+test('Свой пак: выбранный на чек-ине, а кто не выбрал — случайный', async () => {
+    const {room, emit, begin, state} = await open({mode: 'own-packs', packs: {A1: 'x', B1: 'x', A2: 'y', A3: 'z', B2: 'чужой'}});
+    await flush();
+    assert.ok(room.ownPacks.a1.random); // «Начать» нажали, а на сайт никто не вошёл
+    Object.assign(room.authUsers, Object.fromEntries(['a1', 'a2', 'a3', 'b1', 'b2'].map((id) => [id, {_id: id.toUpperCase()}])));
+    state.onUserAuth('a1');
+    await flush();
+    assert.deepEqual(['a1', 'a2', 'a3', 'b1', 'b3'].map((id) => room.ownPacks[id].name), ['Пак x', 'Пак y', 'Пак z', 'Пак x', 'Пак rnd']);
+    assert.ok(room.ownPacks.b2.random); // пак удалили — остался случайный
+    emit('setup-words-preset', 'a1', 'y'); // в комнате пак не меняют
+    begin();
+    const first = state.state.activeWord;
+    emit('action', 'a1');
+    assert.deepEqual([first, state.state.activeWord].sort(), ['x1', 'x2']);
+    emit('action', 'a1');
+    assert.match(state.state.activeWord, /^x/); // пак кончился — по кругу
+    pass(61);
+    const snapshot = JSON.parse(JSON.stringify(state.getSnapshot()));
+    assert.equal(snapshot.state.packDecks.x.items.length, 2);
+    begin();
+    assert.match(state.state.activeWord, /^x/); // b1 — тоже x
+    pass(61);
+    begin();
+    assert.match(state.state.activeWord, /^y/); // a2
+    assert.ok(!JSON.stringify(room).includes('y1')); // слова пака в комнату не уходят
 });
 
 test('Обычный режим в кастом-турике и чужие комнаты — как раньше', async () => {

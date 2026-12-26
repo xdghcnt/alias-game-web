@@ -53,7 +53,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
     const
         turikUrl = registry.config.turikUrl || "http://127.0.0.1:3010/turik",
         turikLevels = {easy: 1, normal: 2, hard: 3, nometa: 5},
-        turikModes = ["classic", "crowd", "bonus-time", "letters", "shared-timer", "two-timers"],
+        turikModes = ["classic", "crowd", "bonus-time", "letters", "shared-timer", "two-timers", "own-packs"],
         BONUS_TIME = 3000,
         LETTER_PRICE = 0.1,
         /* two-timers: пропуск стоит времени, как в Contest */
@@ -727,7 +727,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     /* объясняющих тут несколько, а очки — секунды: статистику слов это испортит */
                     if (isMode("crowd") || isSharedRound()) return;
                     try {
-                        const dictionary = room.level === 5 ? "nometa"
+                        const ownPack = isMode("own-packs") && room.ownPacks[round.player];
+                        const dictionary = ownPack ? "custom" : room.level === 5 ? "nometa"
                             : (room.level === 0 || room.packName) ? "custom"
                                 : String(room.level);
                         const logItem = {
@@ -737,7 +738,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             teamTime: room.roundTime,
                             gameType: room.mode,
                             dictionary,
-                            customPackName: room.packName || undefined,
+                            customPackName: ownPack?.name || room.packName || undefined,
                             isRanked: !!room.ranked,
                             explainerId: round.explainerId,
                             guesserIds: round.guesserIds,
@@ -961,6 +962,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     authRanked(user, room.ranked);
                     sendSalutesLeft(user);
                     update();
+                    void this.fillOwnPacks();
                 },
                 toggleSoloMode = (state) => {
                     room.soloMode = state;
@@ -1182,6 +1184,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             room.spectators.delete(user);
                             room.teams[id].players.add(user);
                             update();
+                            void this.fillOwnPacks();
                         }
                     }
                 },
@@ -1251,6 +1254,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                                 : [...roundTeam.players].filter(p => p !== room.currentPlayer);
                             this.state.round = {
                                 id: crypto.randomUUID(),
+                                player: room.currentPlayer,
                                 explainerId: registry.authUsers.getUserId(room.currentPlayer, room),
                                 guesserIds: roundGuessers.map(p => registry.authUsers.getUserId(p, room)),
                                 wordGuessTimes: [],
@@ -1266,6 +1270,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         }
                     }
                     /* В толпе раунд начинает угадывающий, а слово сразу нужно остальным */
+                    if (isMode("own-packs") && room.phase === 1)
+                        void this.fillOwnPacks(true);
                     if (room.phase === 2 && ((started && isMode("crowd")) || canPressNext(user)))
                         nextWord(false);
                     update();
@@ -1557,6 +1563,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
             const room = this.room;
             room.turikMode = settings.mode;
             room.turikTitle = settings.title || null;
+            if (settings.mode === "own-packs") room.ownPacks = room.ownPacks || {};
             room.soloMode = settings.kind === "solo";
             room.mode = room.soloMode ? "solo" : "team";
             room.roundTime = settings.turnTime;
@@ -1572,8 +1579,63 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 this.fillHand();
             }
             this.state.participants = settings.participants;
+            this.state.participantPacks = settings.packs;
             room.turikSettings = "ready";
+            void this.fillOwnPacks();
             room.onlinePlayers.forEach(this.sendSalutesLeft);
+        }
+
+        /* own-packs: каждый объясняет слова из своего пака. Колода одна на пак: если
+           его взяли двое, слова у них не повторятся */
+        setOwnPack(user, pack, random) {
+            const decks = this.state.packDecks = this.state.packDecks || {};
+            if (!pack.items || !pack.items.length) throw new Error("пак пустой");
+            decks[pack.id] = decks[pack.id] || {items: shuffleArray([...pack.items]), index: 0};
+            this.room.ownPacks[user] = {id: pack.id, name: pack.name, random: random || undefined};
+        }
+        /* Паки игроки выбрали на чек-ине, менеджер прислал их вместе с настройками:
+           {id на сайте: id пака}. Кто не выбрал, после «Начать» (random) получает
+           случайный из популярных. Не вышло — объясняет обычные слова раунда */
+        async fillOwnPacks(random) {
+            const room = this.room;
+            if (room.turikMode !== "own-packs" || room.turikSettings !== "ready") return;
+            if (this.ownPacksLoading) {
+                this.ownPacksQueued = {random: random || this.ownPacksQueued?.random};
+                return;
+            }
+            const wantedBy = (user) => this.state.participantPacks?.[room.authUsers[user]?._id];
+            const needs = (user) => {
+                const current = room.ownPacks[user], wanted = wantedBy(user);
+                if (room.phase === 2 && room.currentPlayer === user) return false;
+                /* вошёл на сайт позже, чем сел, — случайный меняем на выбранный */
+                return current ? !!(current.random && wanted) : !!(wanted || random);
+            };
+            const users = Object.values(room.teams).flatMap((team) => [...team.players]).filter(needs);
+            if (!users.length) return;
+            this.ownPacksLoading = true;
+            const fail = (e) => this.registryLog(`alias турик ${room.roomId}, свои паки: ${e.message}`);
+            let choice = [];
+            if (users.some((user) => !wantedBy(user))) try {
+                const {packs} = await wordsApi.packs();
+                const good = packs.filter((it) => it.lines >= 50).sort((a, b) => b.plays - a.plays).slice(0, 60);
+                choice = shuffleArray(good.length ? good : [...packs]);
+            } catch (e) {
+                fail(e);
+            }
+            await Promise.all(users.map(async (user, i) => {
+                const wanted = wantedBy(user), id = wanted || choice[i % choice.length]?.id;
+                if (id) try {
+                    const pack = await wordsApi.packItems(id);
+                    if (needs(user)) this.setOwnPack(user, pack, !wanted);
+                } catch (e) {
+                    fail(e);
+                }
+            }));
+            this.ownPacksLoading = false;
+            this.updatePublicState();
+            const queued = this.ownPacksQueued;
+            this.ownPacksQueued = null;
+            if (queued) await this.fillOwnPacks(queued.random);
         }
 
         /* Поставить пак: played — строки, уже сыгранные до рестарта */
@@ -1641,6 +1703,14 @@ function init(wsServer, path, moderKey, turikAdmins) {
            null — кончился пак */
         drawWord() {
             const room = this.room, state = this.state;
+            const deck = room.turikMode === "own-packs" && state.packDecks?.[room.ownPacks[room.currentPlayer]?.id];
+            if (deck) {
+                if (deck.index >= deck.items.length) {
+                    shuffleArray(deck.items);
+                    deck.index = 0;
+                }
+                return {id: null, text: deck.items[deck.index++]};
+            }
             if (room.level === 0) {
                 if (state.roomWordsList && room.wordIndex < state.roomWordsList.length)
                     return {id: null, text: state.roomWordsList[room.wordIndex++]};
@@ -1693,6 +1763,9 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     played: this.state.played,
                     salutes: this.state.salutes,
                     participants: this.state.participants,
+                    participantPacks: this.state.participantPacks,
+                    /* целиком: личный пак после рестарта заново могут и не дать */
+                    packDecks: this.state.packDecks,
                     /* строки пака, которые уже были, — сам пак после
                        рестарта грузим заново по room.packId */
                     packPlayed: this.room.packId && this.state.roomWordsList

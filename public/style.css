@@ -1009,6 +1009,17 @@ a {
     color: #f0f0f0;
 }
 
+/* Свой пак под именем игрока */
+.own-pack {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: normal;
+    line-height: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.65;
+}
+
 /* текст ошибки бывает длинным; обычные комнаты не трогаем */
 .turik-loading .status-text {
     max-width: 300px;
