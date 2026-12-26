@@ -135,11 +135,10 @@ test('Все объясняют одному: слово у остальных, 
     emit('action', 'a1');
     emit('action', 'b1');
     assert.equal(room.currentWords.length, 0);
-    emit('action', 'a2');
-    emit('action', 'a3'); // второй нажал на то же слово
+    emit('action', 'a2', 0);
+    emit('action', 'a3', 0); // второй нажал на то же слово
     assert.equal(room.currentWords.length, 1);
-    now += 1100;
-    emit('action', 'a3');
+    emit('action', 'a3', 1); // следующее — сразу, без паузы
     assert.equal(room.currentWords.length, 2);
     pass(61);
     assert.deepEqual([room.phase, team(0).wordPoints, team(0).currentPlayer, room.currentPlayer], [1, 3, 'a2', 'b1']);
@@ -170,10 +169,8 @@ test('Платные буквы: открывают угадывающие, ка
     emit('open-letter', 'a1');
     emit('open-letter', 'b1');
     assert.equal(room.letters, null);
-    const press = (id) => { emit('open-letter', id); now += 600; };
-    emit('open-letter', 'a2');
-    emit('open-letter', 'a3'); // разом — одна буква
-    now += 600;
+    const press = (id) => emit('open-letter', id); // подряд, без пауз
+    press('a2');
     assert.deepEqual({...room.letters}, {count: 1, text: 'ё'});
     for (let i = 0; i < 4; i++) press('a3');
     assert.deepEqual({...room.letters}, {count: 5, text: 'ёлка-т'});
@@ -200,26 +197,58 @@ test('Общий таймер: ход переходит, очки — секу�
     assert.equal(room.currentPlayer, 'b1');
     pass(3);
     emit('action', 'b1');
-    assert.equal(room.currentPlayer, 'a2');
+    assert.equal(room.currentPlayer, 'a1'); // весь ход от команды объясняет один
     pass(4);
-    emit('action', 'a2'); // пак из трёх слов пошёл по второму кругу
-    assert.equal(room.currentPlayer, 'b2');
-    assert.deepEqual([...room.currentWords.map((it) => it.points)], [18, 5, 3, 4]);
-    assert.deepEqual([team(0).wordPoints, team(1).wordPoints], [22, 8]);
-    pass(91);
+    emit('action', 'a1'); // пак из трёх слов пошёл по второму кругу
+    assert.equal(room.currentPlayer, 'b1');
+    assert.deepEqual([...room.currentWords.map((it) => it.points)], [18, 20, 3, 4]); // пропуск — 20
+    assert.deepEqual([team(0).wordPoints, team(1).wordPoints], [22, 23]);
+    pass(25);
+    emit('skip-word', 'b1'); // думали дольше двадцати — столько и стоит
+    assert.equal(room.currentWords.at(-1).points, 25);
+    pass(66);
     assert.deepEqual([room.phase, room.teamRound], [1, 1]);
-    assert.equal(team(0).wordPoints + team(1).wordPoints, 120);
-    assert.equal(team(1).wordPoints, 98); // недоугаданное — тому, на ком кончилось время
-    assert.equal(room.currentPlayer, 'b3'); // начинает другая команда, следующий по очереди
-    // штраф руками идёт своей команде
+    assert.equal(team(1).wordPoints, 113); // недоугаданное — тому, на ком кончилось время
+    assert.equal(room.currentPlayer, 'b2'); // начинает другая команда, следующий по очереди
+    assert.equal(team(0).currentPlayer, 'a2');
+    // правка руками идёт своей команде
     const words = room.currentWords.map((it) => ({...it}));
-    words[1].points = 20;
+    words[1].points = 0;
     emit('set-word-points', 'a1', words);
-    assert.deepEqual([team(0).wordPoints, team(1).wordPoints], [22, 113]);
+    assert.deepEqual([team(0).wordPoints, team(1).wordPoints], [22, 93]);
     begin();
-    assert.deepEqual([team(0).score, team(1).score], [22, 113]);
+    assert.deepEqual([team(0).score, team(1).score], [22, 93]);
     pass(121);
     assert.equal(room.currentPlayer, 'a3');
+    begin();
+    pass(121);
+    // три хода — каждый объяснял по разу, очередь вернулась к началу
+    assert.deepEqual([team(0).currentPlayer, team(1).currentPlayer, room.teamRound], ['a1', 'b1', 3]);
+});
+
+test('Хост меняет число ходов: после последнего можно добавить ещё один', async () => {
+    const {room, emit} = await open({length: 1});
+    const play = () => {
+        const all = [...room.teams[room.currentTeam].players], lead = room.currentPlayer;
+        all.forEach((id) => emit('action', id));
+        emit('action', lead);
+        assert.equal(room.phase, 2);
+        emit('stop-game', 'a1');
+    };
+    play();
+    assert.deepEqual([room.teamRound, room.turikStageRounds, room.goal], [1, 1, 999]);
+    emit('set-goal', 'b1', 5); // не хост
+    emit('set-goal', 'a1', null); // поле стёрли
+    assert.equal(room.turikStageRounds, 1);
+    emit('set-goal', 'a1', 2);
+    assert.deepEqual([room.teamRound, room.turikStageRounds, room.goal], [1, 2, 999]);
+    emit('action', 'a1');
+    play();
+    assert.equal(room.teamRound, 2);
+
+    const solo = await open({kind: 'solo', length: 2}, [['a1', 'a2', 'a3']]);
+    solo.emit('set-goal', 'a1', 3);
+    assert.equal(solo.room.soloModeGoal, 3);
 });
 
 test('Обычный режим в кастом-турике и чужие комнаты — как раньше', async () => {

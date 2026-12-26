@@ -58,6 +58,8 @@ function init(wsServer, path, moderKey, turikAdmins) {
         LETTER_PRICE = 0.1,
         /* two-timers: пропуск стоит времени, как в Contest */
         SKIP_PRICE = 3000,
+        /* shared-timer: очки — секунды, и пропуск стоит не меньше двадцати */
+        SKIP_POINTS = 20,
         /* Салюты: сколько на человека за турик и пауза между ними в комнате */
         SALUTES = 3,
         SALUTE_PAUSE = 3000,
@@ -519,7 +521,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 /* Может ли человек сказать, что слово угадано */
                 canPressNext = (user) => {
                     if (isMode("crowd"))
-                        return wordViewers().includes(user) && Date.now() >= (this.pressLockUntil || 0);
+                        return wordViewers().includes(user);
                     if (isSharedRound())
                         return room.currentPlayer === user && Date.now() >= (this.pressLockUntil || 0);
                     return !room.deafMode
@@ -545,6 +547,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                            секундам таймера: сумма за раунд сходится с его длиной */
                         const now = Math.round(Math.max(room.timer || 0, 0) / 1000);
                         word.points = word.seconds = Math.max(this.state.wordStart - now, 0);
+                        if (word.skipped) word.points = Math.max(word.points, SKIP_POINTS);
                         word.team = room.currentTeam;
                         this.state.wordStart = now;
                     } else if (isMode("two-timers")) {
@@ -563,11 +566,12 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     room.clocks[from] = room.timer;
                     room.timer = room.clocks[room.currentTeam];
                 },
-                /* Общий таймер: слово угадано — ход у другой команды, а в этой
-                   дальше объясняет следующий */
+                /* Слово угадано — оно у другой команды. С двумя таймерами в этой дальше
+                   объясняет следующий, а с общим весь ход объясняет один */
                 passSharedTurn = () => {
                     const from = room.currentTeam, team = room.teams[from], players = [...team.players];
-                    team.currentPlayer = players[(players.indexOf(team.currentPlayer) + 1) % players.length];
+                    if (isMode("two-timers"))
+                        team.currentPlayer = players[(players.indexOf(team.currentPlayer) + 1) % players.length];
                     rotateTeams();
                     switchClock(from);
                     send(room.onlinePlayers, "active-word", null);
@@ -615,10 +619,9 @@ function init(wsServer, path, moderKey, turikAdmins) {
                             this.wordSkippedCoolDown = false;
                         }, 1000);
                     }
-                    /* в толпе «Дальше» жмут несколько человек, а с общим таймером
-                       кнопка сразу появляется у соперника */
-                    if (isMode("crowd") || isSharedRound())
-                        this.pressLockUntil = Date.now() + (isMode("crowd") ? 1000 : 500);
+                    /* с общим таймером кнопка сразу появляется у соперника */
+                    if (isSharedRound())
+                        this.pressLockUntil = Date.now() + 500;
                 },
                 calcWordPoints = () => {
                     if (isMode("two-timers")) {
@@ -772,7 +775,10 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     if (room.phase !== 1) {
                         if (!room.soloMode)
                             room.teamRound++;
-                        rotatePlayers();
+                        if (isMode("shared-timer"))
+                            Object.keys(room.teams).forEach((teamId) => rotatePlayers(teamId));
+                        else
+                            rotatePlayers();
                         /* Время могло кончиться на любой команде, а начинают они по очереди */
                         if (isSharedRound() && room.teams[this.state.sharedFirst])
                             room.currentTeam = this.state.sharedFirst;
@@ -1184,7 +1190,12 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     room.spectators.add(user);
                     update();
                 },
-                "action": (user) => {
+                /* seen — сколько слов видел нажавший: в толпе жмут несколько человек, и
+                   одновременные нажатия на одно слово считаем за одно, без пауз */
+                "action": (user, seen) => {
+                    if (isMode("crowd") && room.phase === 2 && Number.isInteger(seen)
+                        && seen !== room.currentWords.length)
+                        return;
                     if (this.turikCustom && room.turikSettings !== "ready")
                         return;
                     let started = false;
@@ -1291,8 +1302,7 @@ function init(wsServer, path, moderKey, turikAdmins) {
                     const guesser = room.soloMode
                         ? room.currentAssistant === user
                         : room.currentPlayer !== user && room.teams[room.currentTeam]?.players.has(user);
-                    if (!isMode("letters") || room.phase !== 2 || !word || !guesser
-                        || Date.now() < (this.letterLockUntil || 0))
+                    if (!isMode("letters") || room.phase !== 2 || !word || !guesser)
                         return;
                     /* пробел и дефис буквами не считаем: открываем их вместе с соседней */
                     const symbols = [...word], count = room.letters?.count || 0;
@@ -1301,8 +1311,6 @@ function init(wsServer, path, moderKey, turikAdmins) {
                         if (/[\p{L}\p{N}]/u.test(symbols[length++])) opened++;
                     if (opened <= count) return;
                     room.letters = {count: opened, text: symbols.slice(0, length).join("")};
-                    /* двое угадывающих нажали разом — платим за одну */
-                    this.letterLockUntil = Date.now() + 500;
                     update();
                 },
                 "turik-retry": (user) => {
@@ -1384,7 +1392,10 @@ function init(wsServer, path, moderKey, turikAdmins) {
                 },
                 "set-goal": (user, goal) => {
                     if (!room.ranked && room.hostId === user && !isNaN(goal) && goal > 0) {
-                        if (!room.soloMode)
+                        /* в кастом-турике команды играют не до очков, а заданное число ходов */
+                        if (!room.soloMode && room.turikSettings)
+                            room.turikStageRounds = Math.round(goal) || 1;
+                        else if (!room.soloMode)
                             room.goal = goal;
                         else
                             room.soloModeGoal = goal;

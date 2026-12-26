@@ -488,7 +488,9 @@ class Game extends React.Component {
     handleAction() {
         if (this.unsavedRankedResults) {
             popup.confirm({content: "Сохранить результат Ranked-игры?"}, (evt) => evt.proceed && this.socket.emit("action"));
-        } else this.socket.emit("action");
+        } else if (this.state.turikMode === "crowd" && this.state.phase === 2)
+            this.socket.emit("action", this.state.currentWords.length);
+        else this.socket.emit("action");
     }
 
     setWordSeconds(id, value) {
@@ -800,7 +802,8 @@ class Game extends React.Component {
                         actionText = "Дальше";
                         if (turikMode === "bonus-time" || isSharedRound(turikMode))
                             extraAction = {
-                                text: turikMode === "two-timers" ? "Пропустить −3 сек" : "Пропустить",
+                                text: turikMode === "two-timers" ? "Пропустить −3 сек"
+                                    : turikMode === "shared-timer" ? "Пропустить +20" : "Пропустить",
                                 event: "skip-word"
                             };
                     } else if (isTeamTurn) {
@@ -920,14 +923,15 @@ class Game extends React.Component {
                                     <div>
                                         <div className="little-controls">
                                             <div className="game-settings">
-                                                <div className="set-goal"><i title="Очки до победы"
+                                                <div className="set-goal"><i title={data.turikSettings ? "Сыграно и всего" : "Очки до победы"}
                                                                              className="material-icons">flag</i>
-                                                    {settingsMode && this.state.soloMode ? `${this.state.soloModeRound}/` : ""}
-                                                    {settingsMode && !(data.turikSettings && !data.soloMode) ? (<input id="goal"
+                                                    {settingsMode && this.state.soloMode ? `${this.state.soloModeRound}/`
+                                                        : settingsMode && data.turikSettings ? `${data.teamRound}/` : ""}
+                                                    {settingsMode ? (<input id="goal"
                                                                             type="number"
                                                                             min="1"
                                                                             value={!this.state.soloMode
-                                                                                ? this.state.goal
+                                                                                ? (data.turikSettings ? data.turikStageRounds : this.state.goal)
                                                                                 : this.state.soloModeGoal}
                                                                             onChange={evt => this.handleChangeGoal(evt.target.valueAsNumber)}
                                                     />) : (<span
